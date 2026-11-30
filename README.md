@@ -1,0 +1,40 @@
+# LocalShot for macOS
+
+A Lightshot-style screenshot tool for macOS that runs entirely on your Mac. It has no uploads, no account and makes no network calls.
+
+## Install
+
+1. Open `LocalShot.dmg` and drag **LocalShot** into **Applications**.
+2. The app isn't notarized by Apple, so the first launch is blocked. Open **System Settings → Privacy & Security**, scroll down and click **Open Anyway** next to LocalShot.
+   Or run this in Terminal: `xattr -dr com.apple.quarantine /Applications/LocalShot.app`
+3. When asked, allow **Screen Recording**: System Settings → Privacy & Security → Screen & System Audio Recording. Then quit and reopen LocalShot.
+
+Requires macOS 14 Sonoma or later. It runs natively on both Apple Silicon and Intel Macs.
+
+## Use
+
+LocalShot lives in the menu bar (the viewfinder icon). It has no Dock icon.
+
+| Action | How |
+|---|---|
+| Take a screenshot | **⇧⌘2**, or menu bar → Take Screenshot (the hotkey can be changed in the menu) |
+| Select an area | Drag. Drag inside the selection to move it |
+| Tools | Pen **P**, Line **L**, Arrow **A**, Box **R**, Marker **M**, Text **T** |
+| Straight lines / squares | Hold **Shift** while drawing |
+| Line width / text size | Scroll |
+| Undo | **⌘Z** |
+| Copy to clipboard | **⌘C** or **Return** |
+| Save (PNG or JPG) | **⌘S** |
+| Cancel | **Esc** or right-click |
+
+The menu bar menu also has **Save Without Asking** (saves straight to `~/Pictures/LocalShot`), **Open Screenshots Folder** and **Launch at Login**.
+
+## Build it yourself
+
+    ./build.sh      # needs Xcode or the Command Line Tools; produces build/LocalShot.dmg
+
+Pushing to `main` builds the DMG on GitHub Actions. Pushing a `v*` tag, for example `v1.0.1`, also publishes it as a release.
+
+## Python version
+
+`python/` has the earlier cross-platform Python/Tkinter version (Windows, Linux and macOS).
