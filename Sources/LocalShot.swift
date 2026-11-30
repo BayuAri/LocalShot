@@ -1443,7 +1443,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 }
             } catch {
                 capturing = false
-                showPermissionAlert()
+                if CGPreflightScreenCaptureAccess() {
+                    alert("Couldn't take the screenshot", error.localizedDescription)
+                } else {
+                    showPermissionAlert()
+                }
             }
         }
     }
@@ -1612,6 +1616,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         a.informativeText = """
             Open System Settings → Privacy & Security → Screen & System Audio Recording, \
             turn on LocalShot, then quit and reopen LocalShot.
+
+            If it already looks turned on, select LocalShot in that list, remove it with \
+            the − button, and add it again. This happens after rebuilding the app.
             """
         a.addButton(withTitle: "Open System Settings")
         a.addButton(withTitle: "Cancel")

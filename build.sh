@@ -30,8 +30,21 @@ for s in 16 32 128 256 512; do
 done
 iconutil -c icns "$ICONSET" -o "$APP/Contents/Resources/AppIcon.icns"
 
-echo "==> Signing (ad-hoc)"
-codesign --force --deep --sign - "$APP"
+# Sign with a stable certificate when one exists, so macOS keeps the Screen
+# Recording permission across rebuilds. Ad-hoc signatures change every build.
+IDENTITY="${SIGN_IDENTITY:-}"
+if [[ -z "$IDENTITY" ]]; then
+  IDENTITY=$(security find-identity -v -p codesigning 2>/dev/null \
+    | grep -E '"(Apple Development|Developer ID Application|LocalShot Signing)' \
+    | head -1 | sed -E 's/.*"(.*)"/\1/' || true)
+fi
+if [[ -n "$IDENTITY" ]]; then
+  echo "==> Signing with: $IDENTITY"
+  codesign --force --deep --options runtime --sign "$IDENTITY" "$APP"
+else
+  echo "==> Signing (ad-hoc) - Screen Recording must be re-allowed after each rebuild"
+  codesign --force --deep --sign - "$APP"
+fi
 codesign --verify --verbose "$APP"
 
 echo "==> Creating DMG"

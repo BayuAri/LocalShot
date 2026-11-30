@@ -47,6 +47,10 @@ The menu bar menu also has **Save Without Asking** (saves straight to `~/Picture
 
     ./build.sh      # needs Xcode or the Command Line Tools; produces build/LocalShot.dmg
 
+`build.sh` signs the app with your **Apple Development** certificate if one is installed, so macOS keeps the Screen Recording permission between rebuilds. To get one for free, open Xcode → Settings → Accounts, add your Apple ID, then Manage Certificates → **+** → Apple Development. To check which certificates you have, run `security find-identity -v -p codesigning`.
+
+Without a certificate the app is ad-hoc signed. Each rebuild then needs the permission granted again: run `tccutil reset ScreenCapture com.bayuari.localshot`, open LocalShot and allow it again.
+
 Pushing to `main` builds the DMG on GitHub Actions. Pushing a `v*` tag, for example `v1.0.1`, also publishes it as a release.
 
 ## Python version
