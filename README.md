@@ -13,7 +13,7 @@ Requires macOS 14 Sonoma or later. It runs natively on both Apple Silicon and In
 
 ## Use
 
-LocalShot lives in the menu bar (the viewfinder icon). It has no Dock icon.
+LocalShot shows an icon in the Dock and in the menu bar (the viewfinder icon). Clicking the Dock icon takes a screenshot. To keep it in the menu bar only, turn off **Show Icon in Dock** in the menu bar menu.
 
 | Action | How |
 |---|---|

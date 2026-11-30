@@ -34,6 +34,12 @@ enum Settings {
         set { d.set(newValue, forKey: "quickSave") }
     }
 
+    /// Show the app icon in the Dock (on by default).
+    static var showInDock: Bool {
+        get { d.object(forKey: "showInDock") == nil ? true : d.bool(forKey: "showInDock") }
+        set { d.set(newValue, forKey: "showInDock") }
+    }
+
     /// Smart guides, snapping and rulers (on by default).
     static var smartGuides: Bool {
         get { d.object(forKey: "smartGuides") == nil ? true : d.bool(forKey: "smartGuides") }
@@ -1207,10 +1213,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var hotkeyItems: [NSMenuItem] = []
     private var quickSaveItem: NSMenuItem!
     private var guidesItem: NSMenuItem!
+    private var dockItem: NSMenuItem!
     private var loginItem: NSMenuItem!
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         AppDelegate.shared = self
+        NSApp.mainMenu = buildMainMenu()
 
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         if let img = NSImage(systemSymbolName: "camera.viewfinder", accessibilityDescription: "LocalShot") {
@@ -1253,6 +1261,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         hotkeyRoot.submenu = hotkeyMenu
         menu.addItem(hotkeyRoot)
 
+        dockItem = item("Show Icon in Dock", #selector(toggleDock))
+        menu.addItem(dockItem)
         guidesItem = item("Smart Guides & Rulers", #selector(toggleGuides))
         menu.addItem(guidesItem)
         quickSaveItem = item("Save Without Asking", #selector(toggleQuickSave))
@@ -1272,6 +1282,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         for it in hotkeyItems { it.state = it.tag == current ? .on : .off }
         quickSaveItem.state = Settings.quickSave ? .on : .off
         guidesItem.state = Settings.smartGuides ? .on : .off
+        dockItem.state = Settings.showInDock ? .on : .off
         loginItem.state = SMAppService.mainApp.status == .enabled ? .on : .off
     }
 
@@ -1368,6 +1379,52 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         hotKey.register(hotkeyOptions[sender.tag])
     }
 
+    @objc private func toggleDock() {
+        Settings.showInDock.toggle()
+        NSApp.setActivationPolicy(Settings.showInDock ? .regular : .accessory)
+    }
+
+    // Clicking the Dock icon takes a screenshot, like the hotkey.
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        captureFromMenu()
+        return false
+    }
+
+    func applicationDockMenu(_ sender: NSApplication) -> NSMenu? {
+        let menu = NSMenu()
+        menu.addItem(item("Take Screenshot", #selector(captureFromMenu)))
+        menu.addItem(item("Open Screenshots Folder", #selector(openFolder)))
+        return menu
+    }
+
+    /// App menu shown in the menu bar while LocalShot is the active app.
+    /// The Edit menu also makes copy/paste work in the text tool.
+    private func buildMainMenu() -> NSMenu {
+        let main = NSMenu()
+
+        let appItem = NSMenuItem()
+        let appMenu = NSMenu()
+        appMenu.addItem(item("About LocalShot", #selector(showAbout)))
+        appMenu.addItem(.separator())
+        appMenu.addItem(item("Take Screenshot", #selector(captureFromMenu)))
+        appMenu.addItem(item("Open Screenshots Folder", #selector(openFolder)))
+        appMenu.addItem(.separator())
+        appMenu.addItem(NSMenuItem(title: "Hide LocalShot", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h"))
+        appMenu.addItem(item("Quit LocalShot", #selector(quit), key: "q"))
+        appItem.submenu = appMenu
+        main.addItem(appItem)
+
+        let editItem = NSMenuItem()
+        let editMenu = NSMenu(title: "Edit")
+        editMenu.addItem(NSMenuItem(title: "Cut", action: #selector(NSText.cut(_:)), keyEquivalent: "x"))
+        editMenu.addItem(NSMenuItem(title: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c"))
+        editMenu.addItem(NSMenuItem(title: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v"))
+        editMenu.addItem(NSMenuItem(title: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a"))
+        editItem.submenu = editMenu
+        main.addItem(editItem)
+        return main
+    }
+
     @objc private func toggleGuides() {
         Settings.smartGuides.toggle()
     }
@@ -1440,7 +1497,7 @@ struct LocalShotMain {
         let app = NSApplication.shared
         let delegate = AppDelegate()
         app.delegate = delegate
-        app.setActivationPolicy(.accessory)
+        app.setActivationPolicy(Settings.showInDock ? .regular : .accessory)
         withExtendedLifetime(delegate) {
             app.run()
         }
