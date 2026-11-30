@@ -128,10 +128,15 @@ func distanceToSegment(_ p: CGPoint, _ a: CGPoint, _ b: CGPoint) -> CGFloat {
 
 /// True if point `p` is on (or close enough to) the annotation to grab it.
 @MainActor
-func annotationHit(_ a: Annotation, _ p: CGPoint) -> Bool {
+func annotationHit(_ a: Annotation, _ p: CGPoint, edgeOnly: Bool = false) -> Bool {
     let tolerance = max(6, a.width / 2 + 4)
     switch a.tool {
-    case .rect, .text:
+    case .rect:
+        let r = annotationBounds(a)
+        let outer = r.insetBy(dx: -tolerance, dy: -tolerance).contains(p)
+        if !edgeOnly || r.width < tolerance * 2 || r.height < tolerance * 2 { return outer }
+        return outer && !r.insetBy(dx: tolerance, dy: tolerance).contains(p)
+    case .text:
         return annotationBounds(a).insetBy(dx: -tolerance, dy: -tolerance).contains(p)
     case .line, .arrow:
         return distanceToSegment(p, a.points[0], a.points[1]) <= tolerance
@@ -327,6 +332,7 @@ final class OverlayView: NSView, NSTextFieldDelegate {
         case moving(NSRect, CGPoint)
         case drawing
         case movingAnnotation(Int, [CGPoint], CGPoint)
+        case movingEndpoint(Int, Int, CGPoint)
     }
 
     private let snapThreshold: CGFloat = 6
@@ -336,6 +342,8 @@ final class OverlayView: NSView, NSTextFieldDelegate {
     private var history: [[Annotation]] = []
     private var drawAnchor = CGPoint.zero
     private var moveButton: NSButton!
+    private var editingOriginal: (index: Int, annotation: Annotation)?
+    private let handleRadius: CGFloat = 9
 
     private let screenshot: CGImage
     private let backdrop: NSImage
@@ -375,6 +383,38 @@ final class OverlayView: NSView, NSTextFieldDelegate {
     override var acceptsFirstResponder: Bool { true }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
+    private func hitIndex(_ p: CGPoint, edgeOnly: Bool = false) -> Int? {
+        annotations.indices.reversed().first { annotationHit(annotations[$0], p, edgeOnly: edgeOnly) }
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        for area in trackingAreas { removeTrackingArea(area) }
+        addTrackingArea(NSTrackingArea(rect: bounds, options: [.mouseMoved, .activeAlways, .inVisibleRect],
+                                       owner: self, userInfo: nil))
+    }
+
+    /// Hover feedback: open hand over draggable annotations, crosshair over arrow ends.
+    override func mouseMoved(with event: NSEvent) {
+        guard let s = selection, editor == nil else { return }
+        let p = convert(event.locationInWindow, from: nil)
+        guard s.contains(p) else { return }
+        if let i = selectedIndex, annotations.indices.contains(i),
+           annotations[i].tool == .line || annotations[i].tool == .arrow,
+           annotations[i].points.contains(where: { hypot($0.x - p.x, $0.y - p.y) <= handleRadius }) {
+            NSCursor.crosshair.set()
+            return
+        }
+        let canGrab = tool == nil || (tool != .pen && tool != .marker)
+        if canGrab, hitIndex(p, edgeOnly: tool != nil) != nil {
+            NSCursor.openHand.set()
+        } else if tool == nil {
+            NSCursor.arrow.set()
+        } else {
+            (tool == .text ? NSCursor.iBeam : NSCursor.crosshair).set()
+        }
+    }
+
     override func resetCursorRects() {
         addCursorRect(bounds, cursor: tool == .text ? .iBeam : .crosshair)
     }
@@ -410,7 +450,18 @@ final class OverlayView: NSView, NSTextFieldDelegate {
         NSBezierPath(rect: s).addClip()
         annotations.forEach { drawAnnotation($0) }
         if let c = current { drawAnnotation(c) }
-        if let i = selectedIndex, annotations.indices.contains(i) {
+        if let i = selectedIndex, annotations.indices.contains(i),
+           annotations[i].tool == .line || annotations[i].tool == .arrow {
+            for pt in annotations[i].points {
+                let r = NSRect(x: pt.x - 5, y: pt.y - 5, width: 10, height: 10)
+                let dot = NSBezierPath(ovalIn: r)
+                NSColor.white.setFill()
+                dot.fill()
+                dot.lineWidth = 2
+                NSColor.controlAccentColor.setStroke()
+                dot.stroke()
+            }
+        } else if let i = selectedIndex, annotations.indices.contains(i) {
             let a = annotations[i]
             let pad = max(4, a.width / 2 + 3)
             let box = NSBezierPath(rect: annotationBounds(a).insetBy(dx: -pad, dy: -pad))
@@ -463,7 +514,7 @@ final class OverlayView: NSView, NSTextFieldDelegate {
         case .drawing:
             guard let c = current, c.tool != .pen, c.tool != .marker else { return nil }
             return annotationBounds(c)
-        case .movingAnnotation(let i, _, _):
+        case .movingAnnotation(let i, _, _), .movingEndpoint(let i, _, _):
             return annotations.indices.contains(i) ? annotationBounds(annotations[i]) : nil
         default:
             return nil
@@ -654,6 +705,14 @@ final class OverlayView: NSView, NSTextFieldDelegate {
             default:
                 return
             }
+        case .movingEndpoint(let i, _, _):
+            guard annotations.indices.contains(i) else { return }
+            let a = annotations[i].points[0], b = annotations[i].points[1]
+            let len = hypot(b.x - a.x, b.y - a.y)
+            var deg = atan2(a.y - b.y, b.x - a.x) * 180 / .pi
+            if deg < 0 { deg += 360 }
+            readout = "\(px(len)) px   \(Int(deg.rounded()))°"
+            anchor = b
         case .movingAnnotation(let i, _, _):
             guard annotations.indices.contains(i) else { return }
             let b = annotationBounds(annotations[i])
@@ -865,7 +924,34 @@ final class OverlayView: NSView, NSTextFieldDelegate {
             commitText()
             return
         }
+        if let s = selection, s.contains(p) {
+            // Drag an end of the selected arrow/line.
+            if let i = selectedIndex, annotations.indices.contains(i),
+               annotations[i].tool == .line || annotations[i].tool == .arrow,
+               let k = annotations[i].points.firstIndex(where: { hypot($0.x - p.x, $0.y - p.y) <= handleRadius }) {
+                pushHistory()
+                drag = .movingEndpoint(i, k, annotations[i].points[k])
+                needsDisplay = true
+                return
+            }
+            // Double-click a text annotation to edit it.
+            if event.clickCount == 2, let i = hitIndex(p), annotations[i].tool == .text {
+                editText(at: i)
+                return
+            }
+            // With a shape or text tool active, clicking an existing annotation drags it
+            // instead of drawing a new one (pen and marker always draw).
+            if let t = tool, t != .pen, t != .marker, let i = hitIndex(p, edgeOnly: true) {
+                selectedIndex = i
+                pushHistory()
+                drag = .movingAnnotation(i, annotations[i].points, p)
+                NSCursor.closedHand.set()
+                needsDisplay = true
+                return
+            }
+        }
         if let s = selection, let t = tool {
+            selectedIndex = nil
             var q = clamp(p, to: s)
             let freehand = (t == .pen || t == .marker)
             if !freehand, snappingEnabled(event) { q = clamp(snapPoint(q), to: s) }
@@ -881,8 +967,9 @@ final class OverlayView: NSView, NSTextFieldDelegate {
                                  points: freehand ? [q] : [q, q])
             drag = .drawing
         } else if let s = selection, s.contains(p) {
-            if let i = annotations.indices.reversed().first(where: { annotationHit(annotations[$0], p) }) {
+            if let i = hitIndex(p) {
                 selectedIndex = i
+                NSCursor.closedHand.set()
                 pushHistory()
                 drag = .movingAnnotation(i, annotations[i].points, p)
             } else {
@@ -938,6 +1025,17 @@ final class OverlayView: NSView, NSTextFieldDelegate {
             }
             current = c
 
+        case .movingEndpoint(let i, let k, _):
+            guard let s = selection, annotations.indices.contains(i) else { break }
+            var q = clamp(p, to: s)
+            let other = annotations[i].points[1 - k]
+            if event.modifierFlags.contains(.shift) {
+                q = clamp(constrained(from: other, to: q, square: false), to: s)
+            } else if snappingEnabled(event) {
+                q = clamp(snapPoint(q, excluding: i), to: s)
+            }
+            annotations[i].points[k] = q
+
         case .movingAnnotation(let i, let original, let start):
             guard let s = selection, annotations.indices.contains(i) else { break }
             var dx = p.x - start.x, dy = p.y - start.y
@@ -990,6 +1088,8 @@ final class OverlayView: NSView, NSTextFieldDelegate {
                 annotations.append(c)
             }
             current = nil
+        case .movingEndpoint(let i, let k, let original):
+            if annotations.indices.contains(i), annotations[i].points[k] == original { _ = history.popLast() }
         case .movingAnnotation(let i, let original, _):
             // a click without movement shouldn't create an undo step
             if annotations.indices.contains(i), annotations[i].points == original { _ = history.popLast() }
@@ -1083,24 +1183,39 @@ final class OverlayView: NSView, NSTextFieldDelegate {
 
     // MARK: Text tool
 
-    private func beginText(at p: CGPoint) {
-        let f = NSTextField(string: "")
-        f.font = textFont(fontSize)
-        f.textColor = color
+    private func editText(at i: Int) {
+        let a = annotations[i]
+        pushHistory()
+        annotations.remove(at: i)
+        selectedIndex = nil
+        editingOriginal = (i, a)
+        beginText(at: a.points[0], text: a.text, color: a.color, size: a.fontSize)
+    }
+
+    private func beginText(at p: CGPoint, text: String = "", color textColor: NSColor? = nil, size: CGFloat? = nil) {
+        let col = textColor ?? color
+        let pointSize = size ?? fontSize
+        let f = NSTextField(string: text)
+        f.font = textFont(pointSize)
+        f.textColor = col
         f.isBordered = false
         f.isBezeled = false
         f.drawsBackground = true
-        f.backgroundColor = colorIndex == whiteIndex
-            ? NSColor(white: 0.1, alpha: 0.75) : NSColor(white: 1, alpha: 0.75)
+        let isLight = (col.usingColorSpace(.sRGB)?.brightnessComponent ?? 0) > 0.9
+            && (col.usingColorSpace(.sRGB)?.saturationComponent ?? 1) < 0.1
+        f.backgroundColor = isLight ? NSColor(white: 0.1, alpha: 0.75) : NSColor(white: 1, alpha: 0.75)
         f.focusRingType = .none
         f.delegate = self
         f.cell?.isScrollable = true
         f.cell?.wraps = false
-        f.frame = NSRect(x: p.x - 2, y: p.y, width: 160, height: ceil(fontSize * 1.35))
+        let width = max(160, f.attributedStringValue.size().width + 24)
+        f.frame = NSRect(x: p.x - 2, y: p.y, width: width, height: ceil(pointSize * 1.35))
         addSubview(f)
         window?.makeFirstResponder(f)
         editor = f
         editorOrigin = p
+        f.currentEditor()?.selectedRange = NSRange(location: (text as NSString).length, length: 0)
+        needsDisplay = true
     }
 
     func controlTextDidChange(_ obj: Notification) {
@@ -1121,7 +1236,7 @@ final class OverlayView: NSView, NSTextFieldDelegate {
         return false
     }
 
-    private func cancelText() {
+    private func removeEditor() {
         guard let f = editor else { return }
         editor = nil
         f.removeFromSuperview()
@@ -1129,16 +1244,36 @@ final class OverlayView: NSView, NSTextFieldDelegate {
         needsDisplay = true
     }
 
+    /// Esc while typing: discard the edit (an edited text goes back to how it was).
+    private func cancelText() {
+        guard editor != nil else { return }
+        removeEditor()
+        if let orig = editingOriginal {
+            annotations.insert(orig.annotation, at: min(orig.index, annotations.count))
+            _ = history.popLast()
+            editingOriginal = nil
+        }
+    }
+
     private func commitText() {
         guard let f = editor else { return }
         let text = f.stringValue
         let col = f.textColor ?? color
         let size = f.font?.pointSize ?? fontSize
-        cancelText()
-        if !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+        let orig = editingOriginal
+        editingOriginal = nil
+        removeEditor()
+        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        let a = Annotation(tool: .text, color: col, width: 0,
+                           points: [editorOrigin], text: text, fontSize: size)
+        if let orig {
+            // history already holds the state from before the edit
+            let i = min(orig.index, annotations.count)
+            annotations.insert(a, at: i)
+            selectedIndex = i
+        } else {
             pushHistory()
-            annotations.append(Annotation(tool: .text, color: col, width: 0,
-                                          points: [editorOrigin], text: text, fontSize: size))
+            annotations.append(a)
         }
         needsDisplay = true
     }

@@ -22,7 +22,9 @@ LocalShot shows an icon in the Dock and in the menu bar (the viewfinder icon). C
 | Tools | Move **V**, Pen **P**, Line **L**, Arrow **A**, Box **R**, Marker **M**, Text **T** |
 | Straight lines / squares | Hold **Shift** while drawing |
 | Draw a box from its centre | Hold **Option** while drawing |
-| Move an annotation | Move tool **V**, then drag it. Arrow keys nudge it 1 px (Shift+arrow: 10 px) |
+| Move an annotation | Drag it (works with any tool except Pen/Marker, or use Move **V**). Arrow keys nudge it 1 px (Shift+arrow: 10 px) |
+| Re-aim an arrow or line | Click it, then drag the round handle on either end |
+| Edit text | Double-click it |
 | Recolour / delete an annotation | Select it, then click a colour, or press **Delete** |
 | Line width / text size | Scroll |
 | Undo | **⌘Z** |
