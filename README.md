@@ -18,14 +18,26 @@ LocalShot lives in the menu bar (the viewfinder icon). It has no Dock icon.
 | Action | How |
 |---|---|
 | Take a screenshot | **⇧⌘2**, or menu bar → Take Screenshot (the hotkey can be changed in the menu) |
-| Select an area | Drag. Drag inside the selection to move it |
-| Tools | Pen **P**, Line **L**, Arrow **A**, Box **R**, Marker **M**, Text **T** |
+| Select an area | Drag. Drag inside the selection (with Move active) to move it |
+| Tools | Move **V**, Pen **P**, Line **L**, Arrow **A**, Box **R**, Marker **M**, Text **T** |
 | Straight lines / squares | Hold **Shift** while drawing |
+| Draw a box from its centre | Hold **Option** while drawing |
+| Move an annotation | Move tool **V**, then drag it. Arrow keys nudge it 1 px (Shift+arrow: 10 px) |
+| Recolour / delete an annotation | Select it, then click a colour, or press **Delete** |
 | Line width / text size | Scroll |
 | Undo | **⌘Z** |
 | Copy to clipboard | **⌘C** or **Return** |
 | Save (PNG or JPG) | **⌘S** |
 | Cancel | **Esc** or right-click |
+
+### Smart guides and rulers
+
+Drawing and moving work like Miro or Figma:
+
+- **Snapping:** shapes snap to the **centre and edges** of the screenshot area and of other annotations, and a pink guide line shows the alignment. Boxes also snap by their own centre, so centring a box is automatic.
+- **Rulers:** pixel rulers appear along the top and left edges while you draw. The span of the current shape is highlighted on them.
+- **Measurements:** a live readout shows a box's size (W × H), a line's or arrow's length and angle, or a moved shape's X/Y position. Dashed lines show the distance in pixels to each edge.
+- **Turning it off:** hold **⌘** while dragging to draw without snapping. You can switch the feature off entirely with **Smart Guides & Rulers** in the menu.
 
 The menu bar menu also has **Save Without Asking** (saves straight to `~/Pictures/LocalShot`), **Open Screenshots Folder** and **Launch at Login**.
 

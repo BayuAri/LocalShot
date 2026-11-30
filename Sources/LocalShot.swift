@@ -33,6 +33,12 @@ enum Settings {
         get { d.bool(forKey: "quickSave") }
         set { d.set(newValue, forKey: "quickSave") }
     }
+
+    /// Smart guides, snapping and rulers (on by default).
+    static var smartGuides: Bool {
+        get { d.object(forKey: "smartGuides") == nil ? true : d.bool(forKey: "smartGuides") }
+        set { d.set(newValue, forKey: "smartGuides") }
+    }
 }
 
 struct HotkeyOption {
@@ -93,6 +99,46 @@ func rectBetween(_ a: CGPoint, _ b: CGPoint) -> NSRect {
 func textFont(_ size: CGFloat) -> NSFont {
     NSFont.systemFont(ofSize: size, weight: .semibold)
 }
+
+/// Bounding box of an annotation in view points (stroke width not included).
+@MainActor
+func annotationBounds(_ a: Annotation) -> NSRect {
+    if a.tool == .text {
+        let size = NSAttributedString(string: a.text, attributes: [.font: textFont(a.fontSize)]).size()
+        return NSRect(origin: a.points[0], size: size)
+    }
+    let xs = a.points.map(\.x), ys = a.points.map(\.y)
+    guard let minX = xs.min(), let maxX = xs.max(), let minY = ys.min(), let maxY = ys.max() else { return .zero }
+    return NSRect(x: minX, y: minY, width: maxX - minX, height: maxY - minY)
+}
+
+func distanceToSegment(_ p: CGPoint, _ a: CGPoint, _ b: CGPoint) -> CGFloat {
+    let dx = b.x - a.x, dy = b.y - a.y
+    let len2 = dx * dx + dy * dy
+    guard len2 > 0 else { return hypot(p.x - a.x, p.y - a.y) }
+    let t = max(0, min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / len2))
+    return hypot(p.x - (a.x + t * dx), p.y - (a.y + t * dy))
+}
+
+/// True if point `p` is on (or close enough to) the annotation to grab it.
+@MainActor
+func annotationHit(_ a: Annotation, _ p: CGPoint) -> Bool {
+    let tolerance = max(6, a.width / 2 + 4)
+    switch a.tool {
+    case .rect, .text:
+        return annotationBounds(a).insetBy(dx: -tolerance, dy: -tolerance).contains(p)
+    case .line, .arrow:
+        return distanceToSegment(p, a.points[0], a.points[1]) <= tolerance
+    case .pen, .marker:
+        if a.points.count == 1 { return hypot(p.x - a.points[0].x, p.y - a.points[0].y) <= tolerance }
+        for i in 1..<a.points.count where distanceToSegment(p, a.points[i - 1], a.points[i]) <= tolerance {
+            return true
+        }
+        return false
+    }
+}
+
+let guideColor = NSColor(srgbRed: 1.0, green: 0.18, blue: 0.55, alpha: 1)
 
 /// Draws one annotation into the current (flipped) graphics context.
 @MainActor
@@ -274,7 +320,16 @@ final class OverlayView: NSView, NSTextFieldDelegate {
         case selecting(CGPoint)
         case moving(NSRect, CGPoint)
         case drawing
+        case movingAnnotation(Int, [CGPoint], CGPoint)
     }
+
+    private let snapThreshold: CGFloat = 6
+    private var guidesX: [CGFloat] = []
+    private var guidesY: [CGFloat] = []
+    private var selectedIndex: Int?
+    private var history: [[Annotation]] = []
+    private var drawAnchor = CGPoint.zero
+    private var moveButton: NSButton!
 
     private let screenshot: CGImage
     private let backdrop: NSImage
@@ -320,6 +375,7 @@ final class OverlayView: NSView, NSTextFieldDelegate {
 
     func clearSelection() {
         cancelText()
+        selectedIndex = nil
         selection = nil
         toolbar.isHidden = true
         needsDisplay = true
@@ -348,7 +404,22 @@ final class OverlayView: NSView, NSTextFieldDelegate {
         NSBezierPath(rect: s).addClip()
         annotations.forEach { drawAnnotation($0) }
         if let c = current { drawAnnotation(c) }
+        if let i = selectedIndex, annotations.indices.contains(i) {
+            let a = annotations[i]
+            let pad = max(4, a.width / 2 + 3)
+            let box = NSBezierPath(rect: annotationBounds(a).insetBy(dx: -pad, dy: -pad))
+            box.lineWidth = 1.5
+            box.setLineDash([4, 3], count: 2, phase: 0)
+            NSColor.controlAccentColor.setStroke()
+            box.stroke()
+        }
+        if let active = activeShapeBounds(), Settings.smartGuides {
+            drawRulers(in: s, highlight: active)
+            drawGuides(in: s)
+            drawDistances(from: active, to: s)
+        }
         NSGraphicsContext.restoreGraphicsState()
+        drawMeasurementLabel()
 
         let outline = NSBezierPath(rect: s.insetBy(dx: -0.5, dy: -0.5))
         outline.lineWidth = 1
@@ -376,6 +447,222 @@ final class OverlayView: NSView, NSTextFieldDelegate {
         NSColor(white: 0, alpha: 0.72).setFill()
         NSBezierPath(roundedRect: rect, xRadius: 5, yRadius: 5).fill()
         str.draw(at: CGPoint(x: rect.minX + 7, y: rect.minY + 3))
+    }
+
+    // MARK: Smart guides, rulers & measurements
+
+    /// Bounds of the shape currently being drawn or moved, if any.
+    private func activeShapeBounds() -> NSRect? {
+        switch drag {
+        case .drawing:
+            guard let c = current, c.tool != .pen, c.tool != .marker else { return nil }
+            return annotationBounds(c)
+        case .movingAnnotation(let i, _, _):
+            return annotations.indices.contains(i) ? annotationBounds(annotations[i]) : nil
+        default:
+            return nil
+        }
+    }
+
+    private func px(_ v: CGFloat) -> Int { Int((v * scale).rounded()) }
+
+    /// Snap targets: edges and centre of the capture area and of every other annotation.
+    private func snapTargets(excluding skip: Int?) -> (xs: [CGFloat], ys: [CGFloat]) {
+        guard let s = selection else { return ([], []) }
+        var xs = [s.minX, s.midX, s.maxX], ys = [s.minY, s.midY, s.maxY]
+        for (i, a) in annotations.enumerated() where i != skip {
+            let b = annotationBounds(a)
+            xs += [b.minX, b.midX, b.maxX]
+            ys += [b.minY, b.midY, b.maxY]
+        }
+        return (xs, ys)
+    }
+
+    /// Snaps a moving edge. With an `anchor` (the fixed opposite edge) it also tries to
+    /// put the shape's centre on a target. Returns the new edge and the guide to draw.
+    private func snapAxis(_ edge: CGFloat, anchor: CGFloat?, targets: [CGFloat]) -> (CGFloat, CGFloat)? {
+        var best: (dist: CGFloat, value: CGFloat, guide: CGFloat)?
+        for t in targets {
+            let d = abs(t - edge)
+            if d <= snapThreshold, d < (best?.dist ?? .infinity) { best = (d, t, t) }
+            if let a = anchor {
+                let dm = abs(t - (a + edge) / 2)
+                if dm <= snapThreshold, dm < (best?.dist ?? .infinity) { best = (dm, 2 * t - a, t) }
+            }
+        }
+        return best.map { ($0.value, $0.guide) }
+    }
+
+    /// Best offset that lines any of `values` up with a target.
+    private func snapOffset(_ values: [CGFloat], targets: [CGFloat]) -> (CGFloat, CGFloat)? {
+        var best: (dist: CGFloat, delta: CGFloat, guide: CGFloat)?
+        for v in values {
+            for t in targets {
+                let d = abs(t - v)
+                if d <= snapThreshold, d < (best?.dist ?? .infinity) { best = (d, t - v, t) }
+            }
+        }
+        return best.map { ($0.delta, $0.guide) }
+    }
+
+    private func snapPoint(_ p: CGPoint, anchor: CGPoint? = nil, excluding skip: Int? = nil) -> CGPoint {
+        let t = snapTargets(excluding: skip)
+        var q = p
+        if let r = snapAxis(p.x, anchor: anchor?.x, targets: t.xs) { q.x = r.0; guidesX.append(r.1) }
+        if let r = snapAxis(p.y, anchor: anchor?.y, targets: t.ys) { q.y = r.0; guidesY.append(r.1) }
+        return q
+    }
+
+    private func snappingEnabled(_ event: NSEvent) -> Bool {
+        Settings.smartGuides && !event.modifierFlags.contains(.command)
+    }
+
+    private func drawGuides(in s: NSRect) {
+        guard !guidesX.isEmpty || !guidesY.isEmpty else { return }
+        let path = NSBezierPath()
+        path.lineWidth = 1
+        for x in Set(guidesX) {
+            path.move(to: CGPoint(x: x, y: s.minY))
+            path.line(to: CGPoint(x: x, y: s.maxY))
+        }
+        for y in Set(guidesY) {
+            path.move(to: CGPoint(x: s.minX, y: y))
+            path.line(to: CGPoint(x: s.maxX, y: y))
+        }
+        guideColor.setStroke()
+        path.stroke()
+    }
+
+    /// Pixel rulers along the top and left edges of the capture area,
+    /// with the active shape's span highlighted.
+    private func drawRulers(in s: NSRect, highlight b: NSRect) {
+        let t: CGFloat = 16
+        guard s.width > t * 3, s.height > t * 3 else { return }
+        let top = NSRect(x: s.minX, y: s.minY, width: s.width, height: t)
+        let left = NSRect(x: s.minX, y: s.minY + t, width: t, height: s.height - t)
+        NSColor(white: 0, alpha: 0.62).setFill()
+        NSBezierPath(rect: top).fill()
+        NSBezierPath(rect: left).fill()
+
+        NSColor.controlAccentColor.withAlphaComponent(0.55).setFill()
+        let hx = NSRect(x: b.minX, y: s.minY, width: max(1, b.width), height: t).intersection(top)
+        let hy = NSRect(x: s.minX, y: b.minY, width: t, height: max(1, b.height)).intersection(left)
+        if !hx.isEmpty { NSBezierPath(rect: hx).fill() }
+        if !hy.isEmpty { NSBezierPath(rect: hy).fill() }
+
+        // Pick a tick spacing (in real pixels) that is at least 5 pt apart on screen.
+        let steps: [CGFloat] = [1, 2, 5, 10, 20, 25, 50, 100, 200, 250, 500, 1000]
+        let stepPx = steps.first { $0 / scale >= 5 } ?? 1000
+        let step = stepPx / scale
+        let attrs: [NSAttributedString.Key: Any] = [
+            .font: NSFont.monospacedDigitSystemFont(ofSize: 8, weight: .regular),
+            .foregroundColor: NSColor(white: 1, alpha: 0.85),
+        ]
+        let ticks = NSBezierPath()
+        ticks.lineWidth = 1
+
+        var i = 0
+        var x = s.minX
+        while x <= s.maxX {
+            let major = i % 5 == 0
+            let len = major ? t * 0.55 : t * 0.25
+            ticks.move(to: CGPoint(x: x + 0.5, y: s.minY + t - len))
+            ticks.line(to: CGPoint(x: x + 0.5, y: s.minY + t))
+            if major, i > 0, x + 20 < s.maxX {
+                NSAttributedString(string: "\(Int(CGFloat(i) * stepPx))", attributes: attrs)
+                    .draw(at: CGPoint(x: x + 2, y: s.minY + 1))
+            }
+            i += 1
+            x = s.minX + CGFloat(i) * step
+        }
+        i = 0
+        var y = s.minY
+        while y <= s.maxY {
+            let major = i % 5 == 0
+            let len = major ? t * 0.55 : t * 0.25
+            if y >= s.minY + t {
+                ticks.move(to: CGPoint(x: s.minX + t - len, y: y + 0.5))
+                ticks.line(to: CGPoint(x: s.minX + t, y: y + 0.5))
+                if major, y + 12 < s.maxY {
+                    NSAttributedString(string: "\(Int(CGFloat(i) * stepPx))", attributes: attrs)
+                        .draw(at: CGPoint(x: s.minX + 1, y: y + 1))
+                }
+            }
+            i += 1
+            y = s.minY + CGFloat(i) * step
+        }
+        NSColor(white: 1, alpha: 0.7).setStroke()
+        ticks.stroke()
+    }
+
+    /// Dashed distance lines from the active shape to each edge of the capture area.
+    private func drawDistances(from b: NSRect, to s: NSRect) {
+        let segments: [(CGPoint, CGPoint, CGFloat)] = [
+            (CGPoint(x: s.minX, y: b.midY), CGPoint(x: b.minX, y: b.midY), b.minX - s.minX),
+            (CGPoint(x: b.maxX, y: b.midY), CGPoint(x: s.maxX, y: b.midY), s.maxX - b.maxX),
+            (CGPoint(x: b.midX, y: s.minY), CGPoint(x: b.midX, y: b.minY), b.minY - s.minY),
+            (CGPoint(x: b.midX, y: b.maxY), CGPoint(x: b.midX, y: s.maxY), s.maxY - b.maxY),
+        ]
+        for (a, e, gap) in segments where gap > 14 {
+            let path = NSBezierPath()
+            path.lineWidth = 1
+            path.setLineDash([3, 3], count: 2, phase: 0)
+            path.move(to: a)
+            path.line(to: e)
+            guideColor.withAlphaComponent(0.85).setStroke()
+            path.stroke()
+            let label = NSAttributedString(string: "\(px(gap))", attributes: [
+                .font: NSFont.monospacedDigitSystemFont(ofSize: 10, weight: .semibold),
+                .foregroundColor: NSColor.white,
+            ])
+            let size = label.size()
+            let mid = CGPoint(x: (a.x + e.x) / 2, y: (a.y + e.y) / 2)
+            let r = NSRect(x: mid.x - size.width / 2 - 4, y: mid.y - size.height / 2 - 1,
+                           width: size.width + 8, height: size.height + 2)
+            guideColor.setFill()
+            NSBezierPath(roundedRect: r, xRadius: 3, yRadius: 3).fill()
+            label.draw(at: CGPoint(x: r.minX + 4, y: r.minY + 1))
+        }
+    }
+
+    /// Live size / length / position readout next to the shape being drawn or moved.
+    private func drawMeasurementLabel() {
+        guard Settings.smartGuides, let s = selection else { return }
+        var readout: String?
+        var anchor = CGPoint.zero
+        switch drag {
+        case .drawing:
+            guard let c = current else { return }
+            switch c.tool {
+            case .rect:
+                let r = rectBetween(c.points[0], c.points[1])
+                readout = "\(px(r.width)) × \(px(r.height))"
+                anchor = CGPoint(x: r.maxX, y: r.maxY)
+            case .line, .arrow:
+                let a = c.points[0], b = c.points[1]
+                let len = hypot(b.x - a.x, b.y - a.y)
+                var deg = atan2(a.y - b.y, b.x - a.x) * 180 / .pi
+                if deg < 0 { deg += 360 }
+                readout = "\(px(len)) px   \(Int(deg.rounded()))°"
+                anchor = b
+            default:
+                return
+            }
+        case .movingAnnotation(let i, _, _):
+            guard annotations.indices.contains(i) else { return }
+            let b = annotationBounds(annotations[i])
+            readout = "X \(px(b.minX - s.minX))   Y \(px(b.minY - s.minY))"
+            anchor = CGPoint(x: b.maxX, y: b.maxY)
+        default:
+            return
+        }
+        guard let text = readout else { return }
+        let size = NSAttributedString(string: text, attributes: [
+            .font: NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .medium),
+        ]).size()
+        let x = min(anchor.x + 12, bounds.width - size.width - 18)
+        let y = min(anchor.y + 12, bounds.height - size.height - 10)
+        drawPill(text, at: CGPoint(x: x, y: y))
     }
 
     private func drawHint() {
@@ -418,6 +705,9 @@ final class OverlayView: NSView, NSTextFieldDelegate {
 
     private func buildToolbar() {
         var items: [NSView] = []
+        moveButton = iconButton("cursorarrow", fallback: "Move", tip: "Move / select annotations (V)",
+                                action: #selector(moveTapped))
+        items.append(moveButton)
         let tools: [(String, String, String)] = [
             ("scribble", "Pen", "Pen (P)"),
             ("line.diagonal", "Line", "Line (L)"),
@@ -482,6 +772,8 @@ final class OverlayView: NSView, NSTextFieldDelegate {
     }
 
     private func refreshToolbar() {
+        moveButton.layer?.backgroundColor = tool == nil
+            ? NSColor.controlAccentColor.cgColor : NSColor.clear.cgColor
         for (i, b) in toolButtons.enumerated() {
             let active = tool?.rawValue == i
             b.layer?.backgroundColor = active ? NSColor.controlAccentColor.cgColor : NSColor.clear.cgColor
@@ -514,9 +806,18 @@ final class OverlayView: NSView, NSTextFieldDelegate {
         setTool(t)
     }
 
+    @objc private func moveTapped() {
+        commitText()
+        tool = nil
+        refreshToolbar()
+        window?.invalidateCursorRects(for: self)
+        needsDisplay = true
+    }
+
     private func setTool(_ t: Tool) {
         commitText()
         tool = (tool == t) ? nil : t
+        if tool != nil { selectedIndex = nil }
         refreshToolbar()
         window?.invalidateCursorRects(for: self)
         needsDisplay = true
@@ -525,7 +826,17 @@ final class OverlayView: NSView, NSTextFieldDelegate {
     @objc private func colorTapped(_ sender: NSButton) {
         colorIndex = sender.tag
         editor?.textColor = color
+        if let i = selectedIndex, annotations.indices.contains(i) {   // recolour the selected shape
+            pushHistory()
+            annotations[i].color = color
+            needsDisplay = true
+        }
         refreshToolbar()
+    }
+
+    private func pushHistory() {
+        history.append(annotations)
+        if history.count > 200 { history.removeFirst() }
     }
 
     @objc private func undoTapped() { undo() }
@@ -542,24 +853,38 @@ final class OverlayView: NSView, NSTextFieldDelegate {
     override func mouseDown(with event: NSEvent) {
         window?.makeKeyAndOrderFront(nil)
         let p = convert(event.locationInWindow, from: nil)
+        guidesX = []
+        guidesY = []
         if editor != nil {
             commitText()
             return
         }
         if let s = selection, let t = tool {
-            let q = clamp(p, to: s)
+            var q = clamp(p, to: s)
+            let freehand = (t == .pen || t == .marker)
+            if !freehand, snappingEnabled(event) { q = clamp(snapPoint(q), to: s) }
             if t == .text {
+                guidesX = []
+                guidesY = []
                 beginText(at: q)
                 return
             }
-            let freehand = (t == .pen || t == .marker)
+            drawAnchor = q
             current = Annotation(tool: t, color: color,
                                  width: t == .marker ? lineWidth * 4 : lineWidth,
                                  points: freehand ? [q] : [q, q])
             drag = .drawing
         } else if let s = selection, s.contains(p) {
-            drag = .moving(s, p)
+            if let i = annotations.indices.reversed().first(where: { annotationHit(annotations[$0], p) }) {
+                selectedIndex = i
+                pushHistory()
+                drag = .movingAnnotation(i, annotations[i].points, p)
+            } else {
+                selectedIndex = nil
+                drag = .moving(s, p)
+            }
         } else {
+            selectedIndex = nil
             session?.selectionStarted(in: self)
             drag = .selecting(p)
             selection = NSRect(origin: p, size: .zero)
@@ -570,27 +895,61 @@ final class OverlayView: NSView, NSTextFieldDelegate {
 
     override func mouseDragged(with event: NSEvent) {
         let p = convert(event.locationInWindow, from: nil)
+        guidesX = []
+        guidesY = []
         switch drag {
         case .selecting(let start):
             selection = rectBetween(start, clamp(p, to: bounds))
+
         case .moving(let origin, let start):
             var r = origin.offsetBy(dx: p.x - start.x, dy: p.y - start.y)
             r.origin.x = min(max(0, r.origin.x), bounds.width - r.width)
             r.origin.y = min(max(0, r.origin.y), bounds.height - r.height)
             selection = r
             positionToolbar()
+
         case .drawing:
             guard var c = current, let s = selection else { break }
             var q = clamp(p, to: s)
             if c.tool == .pen || c.tool == .marker {
                 c.points.append(q)
             } else {
+                let a = drawAnchor
+                let fromCenter = c.tool == .rect && event.modifierFlags.contains(.option)
                 if event.modifierFlags.contains(.shift) {
-                    q = clamp(constrained(from: c.points[0], to: q, square: c.tool == .rect), to: s)
+                    q = clamp(constrained(from: a, to: q, square: c.tool == .rect), to: s)
+                } else if snappingEnabled(event) {
+                    // Boxes drawn corner-to-corner can also snap their centre (auto-centre).
+                    let anchor: CGPoint? = (c.tool == .rect && !fromCenter) ? a : nil
+                    q = clamp(snapPoint(q, anchor: anchor), to: s)
+                }
+                if fromCenter {
+                    c.points[0] = clamp(CGPoint(x: 2 * a.x - q.x, y: 2 * a.y - q.y), to: s)
+                } else {
+                    c.points[0] = a
                 }
                 c.points[1] = q
             }
             current = c
+
+        case .movingAnnotation(let i, let original, let start):
+            guard let s = selection, annotations.indices.contains(i) else { break }
+            var dx = p.x - start.x, dy = p.y - start.y
+            var moved = annotations[i]
+            moved.points = original
+            let ob = annotationBounds(moved)
+            if snappingEnabled(event) {
+                let t = snapTargets(excluding: i)
+                let b = ob.offsetBy(dx: dx, dy: dy)
+                if let r = snapOffset([b.minX, b.midX, b.maxX], targets: t.xs) { dx += r.0; guidesX.append(r.1) }
+                if let r = snapOffset([b.minY, b.midY, b.maxY], targets: t.ys) { dy += r.0; guidesY.append(r.1) }
+            }
+            // keep the shape inside the capture area
+            if ob.width <= s.width { dx = min(max(dx, s.minX - ob.minX), s.maxX - ob.maxX) }
+            if ob.height <= s.height { dy = min(max(dy, s.minY - ob.minY), s.maxY - ob.maxY) }
+            moved.points = original.map { CGPoint(x: $0.x + dx, y: $0.y + dy) }
+            annotations[i] = moved
+
         case .none:
             break
         }
@@ -620,12 +979,20 @@ final class OverlayView: NSView, NSTextFieldDelegate {
                 toolbar.isHidden = true
             }
         case .drawing:
-            if let c = current { annotations.append(c) }
+            if let c = current {
+                pushHistory()
+                annotations.append(c)
+            }
             current = nil
+        case .movingAnnotation(let i, let original, _):
+            // a click without movement shouldn't create an undo step
+            if annotations.indices.contains(i), annotations[i].points == original { _ = history.popLast() }
         default:
             break
         }
         drag = .none
+        guidesX = []
+        guidesY = []
         needsDisplay = true
     }
 
@@ -654,18 +1021,40 @@ final class OverlayView: NSView, NSTextFieldDelegate {
     // MARK: Keyboard
 
     override func keyDown(with event: NSEvent) {
-        switch Int(event.keyCode) {
+        let code = Int(event.keyCode)
+        switch code {
         case kVK_Escape:
-            session?.end(.cancel)
+            if selectedIndex != nil {
+                selectedIndex = nil
+                needsDisplay = true
+            } else {
+                session?.end(.cancel)
+            }
         case kVK_Return, kVK_ANSI_KeypadEnter:
             finish(copy: true)
+        case kVK_Delete, kVK_ForwardDelete:
+            if let i = selectedIndex, annotations.indices.contains(i) {
+                pushHistory()
+                annotations.remove(at: i)
+                selectedIndex = nil
+                needsDisplay = true
+            }
+        case kVK_LeftArrow, kVK_RightArrow, kVK_UpArrow, kVK_DownArrow:
+            guard let i = selectedIndex, annotations.indices.contains(i) else { break }
+            let step: CGFloat = (event.modifierFlags.contains(.shift) ? 10 : 1) / scale
+            let dx: CGFloat = code == kVK_LeftArrow ? -step : code == kVK_RightArrow ? step : 0
+            let dy: CGFloat = code == kVK_UpArrow ? -step : code == kVK_DownArrow ? step : 0
+            if !event.isARepeat { pushHistory() }
+            annotations[i].points = annotations[i].points.map { CGPoint(x: $0.x + dx, y: $0.y + dy) }
+            needsDisplay = true
         default:
             let shortcuts: [String: Tool] = ["p": .pen, "l": .line, "a": .arrow,
                                              "r": .rect, "m": .marker, "t": .text]
             let mods = event.modifierFlags.intersection([.command, .control, .option])
-            if selection != nil, mods.isEmpty,
-               let ch = event.charactersIgnoringModifiers?.lowercased(),
-               let t = shortcuts[ch] {
+            let ch = event.charactersIgnoringModifiers?.lowercased() ?? ""
+            if selection != nil, mods.isEmpty, ch == "v" {
+                moveTapped()
+            } else if selection != nil, mods.isEmpty, let t = shortcuts[ch] {
                 setTool(t)
             } else {
                 super.keyDown(with: event)
@@ -741,6 +1130,7 @@ final class OverlayView: NSView, NSTextFieldDelegate {
         let size = f.font?.pointSize ?? fontSize
         cancelText()
         if !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            pushHistory()
             annotations.append(Annotation(tool: .text, color: col, width: 0,
                                           points: [editorOrigin], text: text, fontSize: size))
         }
@@ -754,8 +1144,9 @@ final class OverlayView: NSView, NSTextFieldDelegate {
             cancelText()
             return
         }
-        if !annotations.isEmpty {
-            annotations.removeLast()
+        if let previous = history.popLast() {
+            annotations = previous
+            selectedIndex = nil
             needsDisplay = true
         }
     }
@@ -815,6 +1206,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var captureItem: NSMenuItem!
     private var hotkeyItems: [NSMenuItem] = []
     private var quickSaveItem: NSMenuItem!
+    private var guidesItem: NSMenuItem!
     private var loginItem: NSMenuItem!
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -861,6 +1253,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         hotkeyRoot.submenu = hotkeyMenu
         menu.addItem(hotkeyRoot)
 
+        guidesItem = item("Smart Guides & Rulers", #selector(toggleGuides))
+        menu.addItem(guidesItem)
         quickSaveItem = item("Save Without Asking", #selector(toggleQuickSave))
         menu.addItem(quickSaveItem)
         menu.addItem(item("Open Screenshots Folder", #selector(openFolder)))
@@ -877,6 +1271,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         captureItem.title = "Take Screenshot    \(hotkeyOptions[current].title)"
         for it in hotkeyItems { it.state = it.tag == current ? .on : .off }
         quickSaveItem.state = Settings.quickSave ? .on : .off
+        guidesItem.state = Settings.smartGuides ? .on : .off
         loginItem.state = SMAppService.mainApp.status == .enabled ? .on : .off
     }
 
@@ -971,6 +1366,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc private func chooseHotkey(_ sender: NSMenuItem) {
         Settings.hotkeyIndex = sender.tag
         hotKey.register(hotkeyOptions[sender.tag])
+    }
+
+    @objc private func toggleGuides() {
+        Settings.smartGuides.toggle()
     }
 
     @objc private func toggleQuickSave() {
