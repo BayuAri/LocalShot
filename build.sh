@@ -40,10 +40,10 @@ if [[ -z "$IDENTITY" ]]; then
 fi
 if [[ -n "$IDENTITY" ]]; then
   echo "==> Signing with: $IDENTITY"
-  codesign --force --deep --options runtime --sign "$IDENTITY" "$APP"
+  codesign --force --deep --options runtime --entitlements Resources/LocalShot.entitlements --sign "$IDENTITY" "$APP"
 else
   echo "==> Signing (ad-hoc) - Screen Recording must be re-allowed after each rebuild"
-  codesign --force --deep --sign - "$APP"
+  codesign --force --deep --entitlements Resources/LocalShot.entitlements --sign - "$APP"
 fi
 codesign --verify --verbose "$APP"
 

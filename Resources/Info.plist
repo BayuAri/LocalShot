@@ -16,6 +16,7 @@
     <key>LSApplicationCategoryType</key><string>public.app-category.productivity</string>
     <key>NSHighResolutionCapable</key><true/>
     <key>NSHumanReadableCopyright</key><string>© 2026 BayuAri</string>
+    <key>NSMicrophoneUsageDescription</key><string>LocalShot records your microphone into screen recordings when you turn it on. Nothing leaves your Mac.</string>
     <key>NSScreenCaptureUsageDescription</key><string>LocalShot captures your screen so you can take screenshots. Nothing leaves your Mac.</string>
 </dict>
 </plist>

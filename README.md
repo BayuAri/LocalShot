@@ -32,6 +32,17 @@ LocalShot shows an icon in the Dock and in the menu bar (the viewfinder icon). C
 | Save (PNG or JPG) | **⌘S** |
 | Cancel | **Esc** or right-click |
 
+### Screen recording (.mp4)
+
+| Action | How |
+|---|---|
+| Start | **⌥⇧⌘2**, or menu bar → Record Screen (the hotkey can be changed under Recording Options) |
+| Choose what to record | Drag an area and press **Record** or **Return**. Click without dragging to record the full screen |
+| Sound | Use the speaker and microphone buttons on the bar. Computer sound and microphone are mixed into one track (the microphone needs macOS 15+) |
+| Stop | Click the red **■ 0:12** timer in the menu bar, press the hotkey again, or click the Dock icon |
+
+The recording is saved as an H.264/AAC **.mp4** in `~/Pictures/LocalShot` (or your chosen folder). The file is copied to the clipboard, so ⌘V pastes the video into Finder, Slack or Mail, and it's shown in Finder. A 3-2-1 countdown, a frame rate of 30 or 60 fps, and showing the file in Finder can be changed under **Recording Options**. LocalShot's own outline and buttons never appear in the video. Recordings larger than 4K are scaled down to fit 3840×2160.
+
 ### Smart guides and rulers
 
 Drawing and moving work like Miro or Figma:

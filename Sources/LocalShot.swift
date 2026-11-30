@@ -213,24 +213,33 @@ func drawAnnotation(_ a: Annotation) {
 
 // MARK: - Global hotkey (Carbon — needs no Accessibility permission)
 
+/// Global hotkeys. id 1 = screenshot, id 2 = screen recording.
 final class HotKey {
-    private var ref: EventHotKeyRef?
+    private var refs: [UInt32: EventHotKeyRef] = [:]
 
     init() {
         var spec = EventTypeSpec(eventClass: OSType(kEventClassKeyboard),
                                  eventKind: UInt32(kEventHotKeyPressed))
-        InstallEventHandler(GetApplicationEventTarget(), { _, _, _ in
-            Task { @MainActor in AppDelegate.shared?.startCapture() }
+        InstallEventHandler(GetApplicationEventTarget(), { _, event, _ in
+            var hotKeyID = EventHotKeyID()
+            let status = GetEventParameter(event, EventParamName(kEventParamDirectObject),
+                                           EventParamType(typeEventHotKeyID), nil,
+                                           MemoryLayout<EventHotKeyID>.size, nil, &hotKeyID)
+            guard status == noErr else { return status }
+            let id = hotKeyID.id
+            Task { @MainActor in AppDelegate.shared?.hotKeyPressed(id) }
             return noErr
         }, 1, &spec, nil, nil)
     }
 
-    func register(_ option: HotkeyOption) {
-        if let ref { UnregisterEventHotKey(ref) }
-        ref = nil
-        let id = EventHotKeyID(signature: OSType(0x4C53_4854), id: 1) // 'LSHT'
-        RegisterEventHotKey(UInt32(option.keyCode), UInt32(option.modifiers), id,
+    func register(id: UInt32, _ option: HotkeyOption) {
+        if let old = refs[id] { UnregisterEventHotKey(old) }
+        refs[id] = nil
+        var ref: EventHotKeyRef?
+        let hotKeyID = EventHotKeyID(signature: OSType(0x4C53_4854), id: id) // 'LSHT'
+        RegisterEventHotKey(UInt32(option.keyCode), UInt32(option.modifiers), hotKeyID,
                             GetApplicationEventTarget(), 0, &ref)
+        if let ref { refs[id] = ref }
     }
 }
 
@@ -1341,6 +1350,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private var statusItem: NSStatusItem!
     private let hotKey = HotKey()
+    private let recording = RecordingController()
     private var session: CaptureSession?
     private var capturing = false
 
@@ -1362,9 +1372,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         } else {
             statusItem.button?.title = "LS"
         }
-        statusItem.menu = buildMenu()
+        let menu = buildMenu()
+        statusItem.menu = menu
 
-        hotKey.register(hotkeyOptions[Settings.hotkeyIndex])
+        recording.statusItem = statusItem
+        recording.statusMenu = menu
+        recording.showAlert = { [weak self] title, text in self?.alert(title, text) }
+        recording.showPermissionAlert = { [weak self] in self?.showPermissionAlert() }
+        recording.onHotkeyChange = { [weak self] opt in self?.hotKey.register(id: 2, opt) }
+
+        hotKey.register(id: 1, hotkeyOptions[Settings.hotkeyIndex])
+        hotKey.register(id: 2, recordHotkeyOptions[Settings.recordHotkeyIndex])
 
         if !CGPreflightScreenCaptureAccess() {
             CGRequestScreenCaptureAccess()
@@ -1383,6 +1401,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         captureItem = item("Take Screenshot", #selector(captureFromMenu))
         menu.addItem(captureItem)
+        for it in recording.makeMenuItems() { menu.addItem(it) }
         menu.addItem(.separator())
 
         let hotkeyMenu = NSMenu()
@@ -1392,7 +1411,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             hotkeyItems.append(it)
             hotkeyMenu.addItem(it)
         }
-        let hotkeyRoot = NSMenuItem(title: "Hotkey", action: nil, keyEquivalent: "")
+        let hotkeyRoot = NSMenuItem(title: "Screenshot Hotkey", action: nil, keyEquivalent: "")
         hotkeyRoot.submenu = hotkeyMenu
         menu.addItem(hotkeyRoot)
 
@@ -1419,6 +1438,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         guidesItem.state = Settings.smartGuides ? .on : .off
         dockItem.state = Settings.showInDock ? .on : .off
         loginItem.state = SMAppService.mainApp.status == .enabled ? .on : .off
+        recording.updateMenu()
+    }
+
+    func hotKeyPressed(_ id: UInt32) {
+        switch id {
+        case 1: startCapture()
+        case 2: if session == nil, !capturing { recording.toggle() }
+        default: break
+        }
     }
 
     // MARK: Capture flow
@@ -1431,7 +1459,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     func startCapture() {
-        guard session == nil, !capturing else { return }
+        guard session == nil, !capturing, !recording.isBusy || recording.isRecording else { return }
         capturing = true
         Task { @MainActor in
             do {
@@ -1515,7 +1543,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @objc private func chooseHotkey(_ sender: NSMenuItem) {
         Settings.hotkeyIndex = sender.tag
-        hotKey.register(hotkeyOptions[sender.tag])
+        hotKey.register(id: 1, hotkeyOptions[sender.tag])
     }
 
     @objc private func toggleDock() {
@@ -1523,15 +1551,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         NSApp.setActivationPolicy(Settings.showInDock ? .regular : .accessory)
     }
 
-    // Clicking the Dock icon takes a screenshot, like the hotkey.
+    // Clicking the Dock icon takes a screenshot (or stops a running recording).
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        captureFromMenu()
+        if recording.isRecording {
+            recording.stop()
+        } else {
+            captureFromMenu()
+        }
         return false
     }
 
     func applicationDockMenu(_ sender: NSApplication) -> NSMenu? {
         let menu = NSMenu()
         menu.addItem(item("Take Screenshot", #selector(captureFromMenu)))
+        let rec = NSMenuItem(title: recording.isRecording ? "Stop Recording" : "Record Screen",
+                             action: #selector(RecordingController.toggle), keyEquivalent: "")
+        rec.target = recording
+        menu.addItem(rec)
         menu.addItem(item("Open Screenshots Folder", #selector(openFolder)))
         return menu
     }
@@ -1546,6 +1582,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         appMenu.addItem(item("About LocalShot", #selector(showAbout)))
         appMenu.addItem(.separator())
         appMenu.addItem(item("Take Screenshot", #selector(captureFromMenu)))
+        let rec = NSMenuItem(title: "Record Screen / Stop Recording",
+                             action: #selector(RecordingController.toggle), keyEquivalent: "")
+        rec.target = recording
+        appMenu.addItem(rec)
         appMenu.addItem(item("Open Screenshots Folder", #selector(openFolder)))
         appMenu.addItem(.separator())
         appMenu.addItem(NSMenuItem(title: "Hide LocalShot", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h"))
@@ -1602,7 +1642,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         NSApp.terminate(nil)
     }
 
-    private func alert(_ title: String, _ text: String) {
+    func alert(_ title: String, _ text: String) {
         let a = NSAlert()
         a.messageText = title
         a.informativeText = text
@@ -1610,7 +1650,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         a.runModal()
     }
 
-    private func showPermissionAlert() {
+    func showPermissionAlert() {
         let a = NSAlert()
         a.messageText = "LocalShot needs Screen Recording permission"
         a.informativeText = """
