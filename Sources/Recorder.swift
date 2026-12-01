@@ -1020,7 +1020,7 @@ final class RecordingController: NSObject {
 
         let text = keyTokens.map(\.text).joined(separator: "    ")
         let size = KeystrokeView.size(for: text)
-        let frame = NSRect(x: recordArea.midX - size.width / 2, y: recordArea.minY + 40,
+        let frame = NSRect(x: recordArea.midX - size.width / 2, y: recordArea.minY + 70,
                            width: size.width, height: size.height)
         if let w = keyWindow, let v = keyView {
             v.text = text
