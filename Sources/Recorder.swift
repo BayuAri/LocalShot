@@ -56,6 +56,22 @@ extension Settings {
         set { ud.set(newValue, forKey: "revealRecording") }
     }
 
+    static var highlightClicks: Bool {
+        get { flag("highlightClicks", true) }
+        set { ud.set(newValue, forKey: "highlightClicks") }
+    }
+
+    static var showKeystrokes: Bool {
+        get { flag("showKeystrokes", true) }
+        set { ud.set(newValue, forKey: "showKeystrokes") }
+    }
+
+    /// Off by default: only shortcuts are shown, so typed text and passwords stay private.
+    static var showAllTyping: Bool {
+        get { flag("showAllTyping", false) }
+        set { ud.set(newValue, forKey: "showAllTyping") }
+    }
+
     static var recordFPS: Int {
         get { ud.integer(forKey: "recordFPS") == 60 ? 60 : 30 }
         set { ud.set(newValue, forKey: "recordFPS") }
@@ -396,6 +412,106 @@ final class OutlineView: NSView {
     }
 }
 
+/// Expanding, fading ring drawn where the mouse was clicked.
+final class ClickRippleView: NSView {
+    init(frame: NSRect, color: NSColor) {
+        super.init(frame: frame)
+        wantsLayer = true
+        let ring = CAShapeLayer()
+        ring.frame = bounds
+        ring.path = CGPath(ellipseIn: bounds.insetBy(dx: 4, dy: 4), transform: nil)
+        ring.fillColor = color.withAlphaComponent(0.35).cgColor
+        ring.strokeColor = color.cgColor
+        ring.lineWidth = 3
+        layer?.addSublayer(ring)
+
+        let grow = CABasicAnimation(keyPath: "transform.scale")
+        grow.fromValue = 0.35
+        grow.toValue = 1.0
+        let fade = CABasicAnimation(keyPath: "opacity")
+        fade.fromValue = 1.0
+        fade.toValue = 0.0
+        let group = CAAnimationGroup()
+        group.animations = [grow, fade]
+        group.duration = 0.55
+        group.timingFunction = CAMediaTimingFunction(name: .easeOut)
+        group.fillMode = .forwards
+        group.isRemovedOnCompletion = false
+        ring.add(group, forKey: "ripple")
+    }
+
+    required init?(coder: NSCoder) { fatalError("not used") }
+}
+
+/// The on-screen keystroke pill, e.g. "⌘ Z".
+final class KeystrokeView: NSView {
+    var text = "" { didSet { needsDisplay = true } }
+
+    private static let attrs: [NSAttributedString.Key: Any] = [
+        .font: NSFont.systemFont(ofSize: 26, weight: .semibold),
+        .foregroundColor: NSColor.white,
+    ]
+
+    static func size(for text: String) -> NSSize {
+        let s = NSAttributedString(string: text, attributes: attrs).size()
+        return NSSize(width: ceil(s.width) + 36, height: ceil(s.height) + 20)
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        NSColor(white: 0, alpha: 0.75).setFill()
+        NSBezierPath(roundedRect: bounds, xRadius: 14, yRadius: 14).fill()
+        let str = NSAttributedString(string: text, attributes: Self.attrs)
+        let size = str.size()
+        str.draw(at: CGPoint(x: (bounds.width - size.width) / 2, y: (bounds.height - size.height) / 2))
+    }
+}
+
+struct KeyToken {
+    var text: String
+    var isTyping: Bool
+}
+
+/// Turns a key press into a label like "⇧⌘ Z". Plain typing is returned only
+/// when `includeTyping` is on; otherwise only shortcuts and navigation keys.
+func keyToken(for event: NSEvent, includeTyping: Bool) -> KeyToken? {
+    let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+    var mods = ""
+    if flags.contains(.control) { mods += "⌃" }
+    if flags.contains(.option) { mods += "⌥" }
+    if flags.contains(.shift) { mods += "⇧" }
+    if flags.contains(.command) { mods += "⌘" }
+    let isShortcut = flags.contains(.command) || flags.contains(.control)
+    let prefix = mods.isEmpty ? "" : mods + " "
+
+    let special: [Int: String] = [
+        kVK_Return: "↩ Return", kVK_ANSI_KeypadEnter: "⌤ Enter", kVK_Tab: "⇥ Tab", kVK_Escape: "⎋ Esc",
+        kVK_LeftArrow: "←", kVK_RightArrow: "→", kVK_UpArrow: "↑", kVK_DownArrow: "↓",
+        kVK_Home: "Home", kVK_End: "End", kVK_PageUp: "Page Up", kVK_PageDown: "Page Down",
+        kVK_F1: "F1", kVK_F2: "F2", kVK_F3: "F3", kVK_F4: "F4", kVK_F5: "F5", kVK_F6: "F6",
+        kVK_F7: "F7", kVK_F8: "F8", kVK_F9: "F9", kVK_F10: "F10", kVK_F11: "F11", kVK_F12: "F12",
+    ]
+    // Keys that reveal the rhythm of typing: shown alone only when all typing is shown.
+    let typingKeys: [Int: String] = [kVK_Space: "Space", kVK_Delete: "⌫", kVK_ForwardDelete: "⌦"]
+
+    let code = Int(event.keyCode)
+    if let name = special[code] {
+        return KeyToken(text: prefix + name, isTyping: false)
+    }
+    if let name = typingKeys[code] {
+        if isShortcut || flags.contains(.option) { return KeyToken(text: prefix + name, isTyping: false) }
+        return includeTyping ? KeyToken(text: name == "Space" ? " " : name, isTyping: name == "Space") : nil
+    }
+    let base = (event.characters(byApplyingModifiers: []) ?? event.charactersIgnoringModifiers ?? "").uppercased()
+    guard !base.isEmpty, base.unicodeScalars.allSatisfy({ !CharacterSet.controlCharacters.contains($0) }) else {
+        return nil
+    }
+    if isShortcut {
+        return KeyToken(text: prefix + base, isTyping: false)
+    }
+    guard includeTyping, let typed = event.characters, !typed.isEmpty else { return nil }
+    return KeyToken(text: typed, isTyping: true)
+}
+
 final class CountdownView: NSView {
     var number = 3 { didSet { needsDisplay = true } }
 
@@ -600,12 +716,22 @@ final class RecordingController: NSObject {
     private var outline: NSWindow?
     private var startDate = Date()
     private var tickTask: Task<Void, Never>?
+    private var monitors: [Any] = []
+    private var recordArea = NSRect.zero
+    private var keyWindow: NSWindow?
+    private var keyView: KeystrokeView?
+    private var keyTokens: [KeyToken] = []
+    private var keyGeneration = 0
+    private static var askedForAccessibility = false
 
     private var recordItem: NSMenuItem!
     private var soundItem: NSMenuItem!
     private var micItem: NSMenuItem!
     private var countdownItem: NSMenuItem!
     private var revealItem: NSMenuItem!
+    private var clicksItem: NSMenuItem!
+    private var keysItem: NSMenuItem!
+    private var typingItem: NSMenuItem!
     private var fpsItems: [NSMenuItem] = []
     private var hotkeyItems: [NSMenuItem] = []
 
@@ -629,7 +755,12 @@ final class RecordingController: NSObject {
         countdownItem = item("3-2-1 Countdown", #selector(toggleCountdown))
         revealItem = item("Show in Finder When Done", #selector(toggleReveal))
         options.autoenablesItems = false
-        for it in [soundItem!, micItem!, countdownItem!, revealItem!] { options.addItem(it) }
+        clicksItem = item("Highlight Clicks", #selector(toggleClicks))
+        keysItem = item("Show Keystrokes", #selector(toggleKeys))
+        typingItem = item("Show All Typing (not just shortcuts)", #selector(toggleTyping))
+        for it in [soundItem!, micItem!, clicksItem!, keysItem!, typingItem!, countdownItem!, revealItem!] {
+            options.addItem(it)
+        }
         options.addItem(.separator())
 
         let fpsMenu = NSMenu()
@@ -666,6 +797,10 @@ final class RecordingController: NSObject {
         micItem?.state = Settings.recordMicrophone && microphoneSupported ? .on : .off
         countdownItem?.state = Settings.recordCountdown ? .on : .off
         revealItem?.state = Settings.revealRecording ? .on : .off
+        clicksItem?.state = Settings.highlightClicks ? .on : .off
+        keysItem?.state = Settings.showKeystrokes ? .on : .off
+        typingItem?.state = Settings.showAllTyping ? .on : .off
+        typingItem?.isEnabled = Settings.showKeystrokes
         for it in fpsItems { it.state = it.tag == Settings.recordFPS ? .on : .off }
         for it in hotkeyItems { it.state = it.tag == Settings.recordHotkeyIndex ? .on : .off }
     }
@@ -674,6 +809,9 @@ final class RecordingController: NSObject {
     @objc private func toggleMic() { Settings.recordMicrophone.toggle() }
     @objc private func toggleCountdown() { Settings.recordCountdown.toggle() }
     @objc private func toggleReveal() { Settings.revealRecording.toggle() }
+    @objc private func toggleClicks() { Settings.highlightClicks.toggle() }
+    @objc private func toggleKeys() { Settings.showKeystrokes.toggle() }
+    @objc private func toggleTyping() { Settings.showAllTyping.toggle() }
     @objc private func chooseFPS(_ sender: NSMenuItem) { Settings.recordFPS = sender.tag }
 
     @objc private func chooseHotkey(_ sender: NSMenuItem) {
@@ -756,10 +894,9 @@ final class RecordingController: NSObject {
               let display = content.displays.first(where: { $0.displayID == number.uint32Value })
         else { throw RecordingError.noDisplay }
 
-        // Leave LocalShot's own windows (outline, toolbars) out of the video.
-        let pid = ProcessInfo.processInfo.processIdentifier
-        let me = content.applications.filter { $0.processID == pid }
-        let filter = SCContentFilter(display: display, excludingApplications: me, exceptingWindows: [])
+        // Capture everything on the display, including LocalShot's click rings and
+        // keystroke pill. The red outline sits just outside the area, so it isn't recorded.
+        let filter = SCContentFilter(display: display, excludingWindows: [])
 
         // Output size in pixels: even numbers (H.264 needs them), at most 4K.
         let scale = target.screen.backingScaleFactor
@@ -812,10 +949,98 @@ final class RecordingController: NSObject {
         self.writer = writer
         isRecording = true
         startDate = Date()
+        recordArea = globalRect(target)
         if target.rect != nil {
-            outline = makeClickThroughWindow(frame: globalRect(target).insetBy(dx: -3, dy: -3), view: OutlineView())
+            outline = makeClickThroughWindow(frame: recordArea.insetBy(dx: -3, dy: -3), view: OutlineView())
         }
+        startOverlays()
         showRecordingStatus()
+    }
+
+    // MARK: Click & keystroke overlays (these are recorded)
+
+    private func startOverlays() {
+        if Settings.highlightClicks,
+           let m = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown], handler: { [weak self] event in
+               let right = event.type == .rightMouseDown
+               let point = NSEvent.mouseLocation
+               MainActor.assumeIsolated { self?.showClick(at: point, right: right) }
+           }) {
+            monitors.append(m)
+        }
+
+        if Settings.showKeystrokes {
+            // Seeing keys pressed in other apps needs Accessibility permission. Ask once per launch.
+            if !AXIsProcessTrusted(), !Self.askedForAccessibility {
+                Self.askedForAccessibility = true
+                _ = AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt": true] as CFDictionary)
+            }
+            let typing = Settings.showAllTyping
+            if let m = NSEvent.addGlobalMonitorForEvents(matching: .keyDown, handler: { [weak self] event in
+                guard !event.isARepeat, let token = keyToken(for: event, includeTyping: typing) else { return }
+                MainActor.assumeIsolated { self?.showKey(token) }
+            }) {
+                monitors.append(m)
+            }
+        }
+    }
+
+    private func stopOverlays() {
+        for m in monitors { NSEvent.removeMonitor(m) }
+        monitors.removeAll()
+        keyWindow?.orderOut(nil)
+        keyWindow = nil
+        keyView = nil
+        keyTokens.removeAll()
+    }
+
+    private func showClick(at point: CGPoint, right: Bool) {
+        guard isRecording else { return }
+        let side: CGFloat = 54
+        let frame = NSRect(x: point.x - side / 2, y: point.y - side / 2, width: side, height: side)
+        let view = ClickRippleView(frame: NSRect(origin: .zero, size: frame.size),
+                                   color: right ? .systemBlue : .systemYellow)
+        let w = makeClickThroughWindow(frame: frame, view: view)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
+            w.orderOut(nil)
+        }
+    }
+
+    private func showKey(_ token: KeyToken) {
+        guard isRecording else { return }
+        if token.isTyping, let last = keyTokens.last, last.isTyping {
+            keyTokens[keyTokens.count - 1].text += token.text
+        } else {
+            keyTokens.append(token)
+        }
+        if keyTokens.count > 4 { keyTokens.removeFirst(keyTokens.count - 4) }
+        if let last = keyTokens.last, last.isTyping, last.text.count > 40 {
+            keyTokens[keyTokens.count - 1].text = "…" + String(last.text.suffix(39))
+        }
+
+        let text = keyTokens.map(\.text).joined(separator: "    ")
+        let size = KeystrokeView.size(for: text)
+        let frame = NSRect(x: recordArea.midX - size.width / 2, y: recordArea.minY + 40,
+                           width: size.width, height: size.height)
+        if let w = keyWindow, let v = keyView {
+            v.text = text
+            w.setFrame(frame, display: true)
+        } else {
+            let v = KeystrokeView(frame: NSRect(origin: .zero, size: frame.size))
+            v.text = text
+            keyView = v
+            keyWindow = makeClickThroughWindow(frame: frame, view: v)
+        }
+
+        keyGeneration += 1
+        let generation = keyGeneration
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.6) { [weak self] in
+            guard let self, self.keyGeneration == generation else { return }
+            self.keyWindow?.orderOut(nil)
+            self.keyWindow = nil
+            self.keyView = nil
+            self.keyTokens.removeAll()
+        }
     }
 
     @objc private func stopTapped() { stop() }
@@ -828,6 +1053,7 @@ final class RecordingController: NSObject {
         self.writer = nil
         outline?.orderOut(nil)
         outline = nil
+        stopOverlays()
         tickTask?.cancel()
         tickTask = nil
         if let button = statusItem?.button {
