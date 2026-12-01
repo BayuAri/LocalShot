@@ -402,13 +402,19 @@ func makeClickThroughWindow(frame: NSRect, view: NSView) -> NSWindow {
     return w
 }
 
+/// Solid red border around the recorded area, with a soft dark edge so it shows
+/// on light and dark backgrounds. It is excluded from the video.
 final class OutlineView: NSView {
     override func draw(_ dirtyRect: NSRect) {
-        let path = NSBezierPath(rect: bounds.insetBy(dx: 1.5, dy: 1.5))
-        path.lineWidth = 2
-        path.setLineDash([6, 4], count: 2, phase: 0)
+        let r = bounds.insetBy(dx: 3, dy: 3)
+        let shadow = NSBezierPath(rect: r)
+        shadow.lineWidth = 6
+        NSColor(white: 0, alpha: 0.35).setStroke()
+        shadow.stroke()
+        let line = NSBezierPath(rect: r)
+        line.lineWidth = 3
         NSColor.systemRed.setStroke()
-        path.stroke()
+        line.stroke()
     }
 }
 
@@ -888,15 +894,29 @@ final class RecordingController: NSObject {
     }
 
     private func start(_ target: RecordTarget, microphone: Bool) async throws {
-        let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+        // Show the border first so it can be left out of the video by its window ID.
+        recordArea = globalRect(target)
+        let borderFrame = recordArea.insetBy(dx: -6, dy: -6).intersection(target.screen.frame)
+        let border = makeClickThroughWindow(frame: borderFrame, view: OutlineView())
+        border.level = NSWindow.Level(rawValue: NSWindow.Level.screenSaver.rawValue + 1)
+        outline = border
+
+        var content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+        let borderID = CGWindowID(border.windowNumber)
+        if !content.windows.contains(where: { $0.windowID == borderID }) {
+            // A brand-new window can take a moment to be listed.
+            try? await Task.sleep(nanoseconds: 200_000_000)
+            content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+        }
         let key = NSDeviceDescriptionKey("NSScreenNumber")
         guard let number = target.screen.deviceDescription[key] as? NSNumber,
               let display = content.displays.first(where: { $0.displayID == number.uint32Value })
         else { throw RecordingError.noDisplay }
 
         // Capture everything on the display, including LocalShot's click rings and
-        // keystroke pill. The red outline sits just outside the area, so it isn't recorded.
-        let filter = SCContentFilter(display: display, excludingWindows: [])
+        // keystroke pill, but not the red border.
+        let hidden = content.windows.filter { $0.windowID == borderID }
+        let filter = SCContentFilter(display: display, excludingWindows: hidden)
 
         // Output size in pixels: even numbers (H.264 needs them), at most 4K.
         let scale = target.screen.backingScaleFactor
@@ -949,10 +969,6 @@ final class RecordingController: NSObject {
         self.writer = writer
         isRecording = true
         startDate = Date()
-        recordArea = globalRect(target)
-        if target.rect != nil {
-            outline = makeClickThroughWindow(frame: recordArea.insetBy(dx: -3, dy: -3), view: OutlineView())
-        }
         startOverlays()
         showRecordingStatus()
     }
@@ -1020,7 +1036,8 @@ final class RecordingController: NSObject {
 
         let text = keyTokens.map(\.text).joined(separator: "    ")
         let size = KeystrokeView.size(for: text)
-        let frame = NSRect(x: recordArea.midX - size.width / 2, y: recordArea.minY + 70,
+        // Top centre of the recorded area, clear of the menu bar and notch.
+        let frame = NSRect(x: recordArea.midX - size.width / 2, y: recordArea.maxY - 70 - size.height,
                            width: size.width, height: size.height)
         if let w = keyWindow, let v = keyView {
             v.text = text
@@ -1029,7 +1046,9 @@ final class RecordingController: NSObject {
             let v = KeystrokeView(frame: NSRect(origin: .zero, size: frame.size))
             v.text = text
             keyView = v
-            keyWindow = makeClickThroughWindow(frame: frame, view: v)
+            let w = makeClickThroughWindow(frame: frame, view: v)
+            w.level = NSWindow.Level(rawValue: NSWindow.Level.screenSaver.rawValue + 2)   // above everything
+            keyWindow = w
         }
 
         keyGeneration += 1

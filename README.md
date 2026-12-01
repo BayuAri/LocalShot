@@ -24,6 +24,8 @@ LocalShot shows an icon in the Dock and in the menu bar (the viewfinder icon). C
 | Draw a box from its centre | Hold **Option** while drawing |
 | Move an annotation | Drag it (works with any tool except Pen/Marker, or use Move **V**). Arrow keys nudge it 1 px (Shift+arrow: 10 px) |
 | Re-aim an arrow or line | Click it, then drag the round handle on either end |
+| Resize an annotation | Select it and drag a square corner handle (Shift keeps proportions). Or press **]** / **=** to enlarge and **[** / **-** to shrink (Shift: bigger steps) |
+| Thicker / thinner, bigger / smaller text | With the annotation selected (Move tool), scroll |
 | Edit text | Double-click it |
 | Recolour / delete an annotation | Select it, then click a colour, or press **Delete** |
 | Line width / text size | Scroll |
@@ -41,9 +43,9 @@ LocalShot shows an icon in the Dock and in the menu bar (the viewfinder icon). C
 | Sound | Use the speaker and microphone buttons on the bar. Computer sound and microphone are mixed into one track (the microphone needs macOS 15+) |
 | Stop | Click the red **■ 0:12** timer in the menu bar, press the hotkey again, or click the Dock icon |
 | Clicks | Each click shows a ring in the video: yellow for left-click, blue for right-click. Toggle with **Highlight Clicks** |
-| Keystrokes | Shortcuts you press appear as a pill at the bottom of the recording (for example **⌘ Z**, **⇧⌘ S**, **⎋ Esc**). Needs **Accessibility** permission. Ordinary typing is hidden unless you turn on **Show All Typing** |
+| Keystrokes | Shortcuts you press appear as a pill at the top of the recording (for example **⌘ Z**, **⇧⌘ S**, **⎋ Esc**). Needs **Accessibility** permission. Ordinary typing is hidden unless you turn on **Show All Typing** |
 
-The recording is saved as an H.264/AAC **.mp4** in `~/Pictures/LocalShot` (or your chosen folder). The file is copied to the clipboard, so ⌘V pastes the video into Finder, Slack or Mail, and it's shown in Finder. A 3-2-1 countdown, a frame rate of 30 or 60 fps, and showing the file in Finder can be changed under **Recording Options**. LocalShot's own outline and buttons never appear in the video. Recordings larger than 4K are scaled down to fit 3840×2160.
+The recording is saved as an H.264/AAC **.mp4** in `~/Pictures/LocalShot` (or your chosen folder). The file is copied to the clipboard, so ⌘V pastes the video into Finder, Slack or Mail, and it's shown in Finder. A 3-2-1 countdown, a frame rate of 30 or 60 fps, and showing the file in Finder can be changed under **Recording Options**. A solid red border marks the recorded area on screen, including in full-screen recordings, and never appears in the video. Recordings larger than 4K are scaled down to fit 3840×2160.
 
 ### Smart guides and rulers
 

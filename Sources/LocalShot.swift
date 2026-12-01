@@ -342,6 +342,7 @@ final class OverlayView: NSView, NSTextFieldDelegate {
         case drawing
         case movingAnnotation(Int, [CGPoint], CGPoint)
         case movingEndpoint(Int, Int, CGPoint)
+        case resizing(Int, Annotation, Int, CGPoint)   // index, original, corner, press point
     }
 
     private let snapThreshold: CGFloat = 6
@@ -392,6 +393,65 @@ final class OverlayView: NSView, NSTextFieldDelegate {
     override var acceptsFirstResponder: Bool { true }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
+    // MARK: Resizing annotations
+
+    private func selectionPad(_ a: Annotation) -> CGFloat { max(4, a.width / 2 + 3) }
+
+    /// Corner handles (TL, TR, BL, BR) of the selected box, freehand stroke or text.
+    private func resizeHandles(_ i: Int) -> [CGPoint] {
+        guard annotations.indices.contains(i) else { return [] }
+        let a = annotations[i]
+        guard a.tool != .line, a.tool != .arrow else { return [] }
+        let r = annotationBounds(a).insetBy(dx: -selectionPad(a), dy: -selectionPad(a))
+        return [CGPoint(x: r.minX, y: r.minY), CGPoint(x: r.maxX, y: r.minY),
+                CGPoint(x: r.minX, y: r.maxY), CGPoint(x: r.maxX, y: r.maxY)]
+    }
+
+    private func resizeHandleIndex(at p: CGPoint) -> Int? {
+        guard let i = selectedIndex else { return nil }
+        return resizeHandles(i).firstIndex { hypot($0.x - p.x, $0.y - p.y) <= handleRadius }
+    }
+
+    /// Scales `a` so that, relative to `anchor`, x grows by `sx` and y by `sy`.
+    /// Text scales uniformly (its font size changes); strokes keep their thickness.
+    private func scaled(_ a: Annotation, anchor: CGPoint, sx: CGFloat, sy: CGFloat) -> Annotation {
+        var out = a
+        if a.tool == .text {
+            let k = sx
+            out.fontSize = min(max(8, a.fontSize * k), 300)
+            let real = out.fontSize / a.fontSize
+            let b = annotationBounds(a)
+            let x = b.minX < anchor.x - 0.5 ? anchor.x - (anchor.x - b.minX) * real : anchor.x + (b.minX - anchor.x) * real
+            let y = b.minY < anchor.y - 0.5 ? anchor.y - (anchor.y - b.minY) * real : anchor.y + (b.minY - anchor.y) * real
+            out.points = [CGPoint(x: x, y: y)]
+        } else {
+            out.points = a.points.map {
+                CGPoint(x: anchor.x + ($0.x - anchor.x) * sx, y: anchor.y + ($0.y - anchor.y) * sy)
+            }
+        }
+        return out
+    }
+
+    /// Enlarges (factor > 1) or shrinks the selected annotation around its centre.
+    private func scaleSelected(by factor: CGFloat) {
+        guard let i = selectedIndex, annotations.indices.contains(i) else { return }
+        let a = annotations[i]
+        let b = annotationBounds(a)
+        if a.tool != .text, max(b.width, b.height) * factor < 6 { return }
+        pushHistory()
+        let center = CGPoint(x: b.midX, y: b.midY)
+        if a.tool == .text {
+            var t = a
+            t.fontSize = min(max(8, a.fontSize * factor), 300)
+            let real = t.fontSize / a.fontSize
+            t.points = [CGPoint(x: center.x - b.width * real / 2, y: center.y - b.height * real / 2)]
+            annotations[i] = t
+        } else {
+            annotations[i] = scaled(a, anchor: center, sx: factor, sy: factor)
+        }
+        needsDisplay = true
+    }
+
     private func hitIndex(_ p: CGPoint, edgeOnly: Bool = false) -> Int? {
         annotations.indices.reversed().first { annotationHit(annotations[$0], p, edgeOnly: edgeOnly) }
     }
@@ -407,6 +467,10 @@ final class OverlayView: NSView, NSTextFieldDelegate {
     override func mouseMoved(with event: NSEvent) {
         guard let s = selection, editor == nil else { return }
         let p = convert(event.locationInWindow, from: nil)
+        if resizeHandleIndex(at: p) != nil {
+            NSCursor.crosshair.set()
+            return
+        }
         guard s.contains(p) else { return }
         if let i = selectedIndex, annotations.indices.contains(i),
            annotations[i].tool == .line || annotations[i].tool == .arrow,
@@ -472,12 +536,21 @@ final class OverlayView: NSView, NSTextFieldDelegate {
             }
         } else if let i = selectedIndex, annotations.indices.contains(i) {
             let a = annotations[i]
-            let pad = max(4, a.width / 2 + 3)
+            let pad = selectionPad(a)
             let box = NSBezierPath(rect: annotationBounds(a).insetBy(dx: -pad, dy: -pad))
             box.lineWidth = 1.5
             box.setLineDash([4, 3], count: 2, phase: 0)
             NSColor.controlAccentColor.setStroke()
             box.stroke()
+            for c in resizeHandles(i) {
+                let r = NSRect(x: c.x - 4.5, y: c.y - 4.5, width: 9, height: 9)
+                NSColor.white.setFill()
+                NSBezierPath(rect: r).fill()
+                let edge = NSBezierPath(rect: r)
+                edge.lineWidth = 1.5
+                NSColor.controlAccentColor.setStroke()
+                edge.stroke()
+            }
         }
         if let active = activeShapeBounds(), Settings.smartGuides {
             drawRulers(in: s, highlight: active)
@@ -523,7 +596,7 @@ final class OverlayView: NSView, NSTextFieldDelegate {
         case .drawing:
             guard let c = current, c.tool != .pen, c.tool != .marker else { return nil }
             return annotationBounds(c)
-        case .movingAnnotation(let i, _, _), .movingEndpoint(let i, _, _):
+        case .movingAnnotation(let i, _, _), .movingEndpoint(let i, _, _), .resizing(let i, _, _, _):
             return annotations.indices.contains(i) ? annotationBounds(annotations[i]) : nil
         default:
             return nil
@@ -714,6 +787,12 @@ final class OverlayView: NSView, NSTextFieldDelegate {
             default:
                 return
             }
+        case .resizing(let i, _, _, _):
+            guard annotations.indices.contains(i) else { return }
+            let ann = annotations[i]
+            let r = annotationBounds(ann)
+            readout = ann.tool == .text ? "\(Int(ann.fontSize.rounded())) pt" : "\(px(r.width)) × \(px(r.height))"
+            anchor = CGPoint(x: r.maxX, y: r.maxY)
         case .movingEndpoint(let i, _, _):
             guard annotations.indices.contains(i) else { return }
             let a = annotations[i].points[0], b = annotations[i].points[1]
@@ -933,6 +1012,13 @@ final class OverlayView: NSView, NSTextFieldDelegate {
             commitText()
             return
         }
+        if selection != nil, let i = selectedIndex, annotations.indices.contains(i),
+           let corner = resizeHandleIndex(at: p) {
+            pushHistory()
+            drag = .resizing(i, annotations[i], corner, p)
+            needsDisplay = true
+            return
+        }
         if let s = selection, s.contains(p) {
             // Drag an end of the selected arrow/line.
             if let i = selectedIndex, annotations.indices.contains(i),
@@ -1034,6 +1120,33 @@ final class OverlayView: NSView, NSTextFieldDelegate {
             }
             current = c
 
+        case .resizing(let i, let original, let corner, let start):
+            guard let s = selection, annotations.indices.contains(i) else { break }
+            let b = annotationBounds(original)
+            let corners = [CGPoint(x: b.minX, y: b.minY), CGPoint(x: b.maxX, y: b.minY),
+                           CGPoint(x: b.minX, y: b.maxY), CGPoint(x: b.maxX, y: b.maxY)]
+            let moving = corners[corner]
+            let anchor = corners[3 - corner]           // the opposite corner stays put
+            var target = CGPoint(x: moving.x + p.x - start.x, y: moving.y + p.y - start.y)
+            if snappingEnabled(event) { target = snapPoint(target, excluding: i) }
+            target = clamp(target, to: s)
+            func ratio(_ new: CGFloat, _ old: CGFloat, _ a: CGFloat) -> CGFloat {
+                let span = old - a
+                guard abs(span) > 1 else { return 1 }
+                let r = (new - a) / span
+                return max(r, 6 / abs(span))             // no flipping, keep at least 6 pt
+            }
+            var sx = ratio(target.x, moving.x, anchor.x)
+            var sy = ratio(target.y, moving.y, anchor.y)
+            if b.width <= 1 { sx = sy }
+            if b.height <= 1 { sy = sx }
+            if original.tool == .text || event.modifierFlags.contains(.shift) {
+                let k = abs(sx - 1) > abs(sy - 1) ? sx : sy
+                sx = k
+                sy = k
+            }
+            annotations[i] = scaled(original, anchor: anchor, sx: sx, sy: sy)
+
         case .movingEndpoint(let i, let k, _):
             guard let s = selection, annotations.indices.contains(i) else { break }
             var q = clamp(p, to: s)
@@ -1097,6 +1210,9 @@ final class OverlayView: NSView, NSTextFieldDelegate {
                 annotations.append(c)
             }
             current = nil
+        case .resizing(let i, let original, _, _):
+            if annotations.indices.contains(i), annotations[i].points == original.points,
+               annotations[i].fontSize == original.fontSize { _ = history.popLast() }
         case .movingEndpoint(let i, let k, let original):
             if annotations.indices.contains(i), annotations[i].points[k] == original { _ = history.popLast() }
         case .movingAnnotation(let i, let original, _):
@@ -1121,6 +1237,17 @@ final class OverlayView: NSView, NSTextFieldDelegate {
         guard abs(wheelAccumulator) >= threshold else { return }
         let step: CGFloat = wheelAccumulator > 0 ? 1 : -1
         wheelAccumulator = 0
+        if tool == nil, let i = selectedIndex, annotations.indices.contains(i) {
+            pushHistory()
+            if annotations[i].tool == .text {
+                annotations[i].fontSize = min(max(8, annotations[i].fontSize + step * 2), 300)
+            } else {
+                let unit: CGFloat = annotations[i].tool == .marker ? 4 : 1
+                annotations[i].width = min(max(1, annotations[i].width + step * unit), 120)
+            }
+            needsDisplay = true
+            return
+        }
         if tool == .text {
             fontSize = min(max(10, fontSize + step * 2), 120)
             if let e = editor {
@@ -1147,6 +1274,11 @@ final class OverlayView: NSView, NSTextFieldDelegate {
             }
         case kVK_Return, kVK_ANSI_KeypadEnter:
             finish(copy: true)
+        case kVK_ANSI_LeftBracket, kVK_ANSI_RightBracket, kVK_ANSI_Minus, kVK_ANSI_Equal:
+            guard selectedIndex != nil else { super.keyDown(with: event); break }
+            let bigger = code == kVK_ANSI_RightBracket || code == kVK_ANSI_Equal
+            let step: CGFloat = event.modifierFlags.contains(.shift) ? 0.25 : 0.1
+            scaleSelected(by: bigger ? 1 + step : 1 / (1 + step))
         case kVK_Delete, kVK_ForwardDelete:
             if let i = selectedIndex, annotations.indices.contains(i) {
                 pushHistory()
