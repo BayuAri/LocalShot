@@ -146,8 +146,15 @@ final class RecordSelection {
 final class RecordSelectView: NSView {
     private let screen: NSScreen
     private weak var session: RecordSelection?
+    private enum Drag {
+        case none
+        case new(CGPoint)
+        case move(NSRect, CGPoint)
+        case resize(Int, NSRect, CGPoint)
+    }
+
     private var selection: NSRect?
-    private var dragStart: CGPoint?
+    private var drag: Drag = .none
     private var bar: ToolbarView!
     private var soundButton: NSButton!
     private var micButton: NSButton!
@@ -198,6 +205,10 @@ final class RecordSelectView: NSView {
         border.setLineDash([6, 4], count: 2, phase: 0)
         NSColor.systemRed.setStroke()
         border.stroke()
+
+        var showHandles = !bar.isHidden
+        if case .resize = drag { showHandles = true }
+        if showHandles { drawSelectionHandles(s) }
 
         let scale = screen.backingScaleFactor
         let label = "\(Int((s.width * scale).rounded())) × \(Int((s.height * scale).rounded()))"
@@ -339,31 +350,88 @@ final class RecordSelectView: NSView {
         CGPoint(x: min(max(p.x, 0), bounds.width), y: min(max(p.y, 0), bounds.height))
     }
 
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        for area in trackingAreas { removeTrackingArea(area) }
+        addTrackingArea(NSTrackingArea(rect: bounds, options: [.mouseMoved, .activeAlways, .inVisibleRect],
+                                       owner: self, userInfo: nil))
+    }
+
+    override func mouseMoved(with event: NSEvent) {
+        let p = convert(event.locationInWindow, from: nil)
+        guard let s = selection, !bar.isHidden else { return }
+        if let h = selectionHandle(at: p, of: s) {
+            selectionHandleCursor(h).set()
+        } else if s.contains(p) {
+            NSCursor.openHand.set()
+        } else {
+            NSCursor.crosshair.set()
+        }
+    }
+
     override func mouseDown(with event: NSEvent) {
         window?.makeKeyAndOrderFront(nil)
         let p = clampToBounds(convert(event.locationInWindow, from: nil))
+        if let s = selection, !bar.isHidden {
+            if let h = selectionHandle(at: p, of: s) {        // resize the area
+                drag = .resize(h, s, p)
+                bar.isHidden = true
+                needsDisplay = true
+                return
+            }
+            if s.contains(p) {                                 // move the area
+                drag = .move(s, p)
+                NSCursor.closedHand.set()
+                return
+            }
+        }
         session?.selectionStarted(in: self)
-        dragStart = p
+        drag = .new(p)
         selection = NSRect(origin: p, size: .zero)
         bar.isHidden = true
         needsDisplay = true
     }
 
     override func mouseDragged(with event: NSEvent) {
-        guard let a = dragStart else { return }
-        selection = rectBetween(a, clampToBounds(convert(event.locationInWindow, from: nil)))
+        let p = clampToBounds(convert(event.locationInWindow, from: nil))
+        switch drag {
+        case .new(let a):
+            selection = rectBetween(a, p)
+        case .move(let origin, let start):
+            var r = origin.offsetBy(dx: p.x - start.x, dy: p.y - start.y)
+            r.origin.x = min(max(0, r.origin.x), bounds.width - r.width)
+            r.origin.y = min(max(0, r.origin.y), bounds.height - r.height)
+            selection = r.integral
+            positionBar()
+        case .resize(let h, let origin, let start):
+            selection = resizedRect(origin, handle: h, dx: p.x - start.x, dy: p.y - start.y, within: bounds)
+        case .none:
+            break
+        }
         needsDisplay = true
     }
 
     override func mouseUp(with event: NSEvent) {
-        dragStart = nil
-        guard let s = selection, s.width >= 20, s.height >= 20 else {
-            // A click (or a tiny drag) records the whole screen.
-            selection = nil
-            session?.end((screen, nil))
-            return
+        let finished = drag
+        drag = .none
+        switch finished {
+        case .new:
+            guard let s = selection, s.width >= 20, s.height >= 20 else {
+                // A click (or a tiny drag) records the whole screen.
+                selection = nil
+                session?.end((screen, nil))
+                return
+            }
+            selection = s.integral
+        case .resize(_, let origin, _):
+            if let s = selection, s.width >= 20, s.height >= 20 {
+                selection = s.integral
+            } else {
+                selection = origin
+            }
+        case .move, .none:
+            break
         }
-        selection = s.integral
         positionBar()
         needsDisplay = true
     }

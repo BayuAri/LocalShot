@@ -18,14 +18,14 @@ LocalShot shows an icon in the Dock and in the menu bar (the viewfinder icon). C
 | Action | How |
 |---|---|
 | Take a screenshot | **⇧⌘2**, or menu bar → Take Screenshot (the hotkey can be changed in the menu) |
-| Select an area | Drag. Drag inside the selection (with Move active) to move it |
+| Select an area | Drag. Then drag any of the 8 white handles on its corners and edges to resize it, or drag inside it (Move tool) to move it |
 | Tools | Move **V**, Pen **P**, Line **L**, Arrow **A**, Box **R**, Marker **M**, Text **T** |
 | Straight lines / squares | Hold **Shift** while drawing |
 | Draw a box from its centre | Hold **Option** while drawing |
 | Move an annotation | Drag it (works with any tool except Pen/Marker, or use Move **V**). Arrow keys nudge it 1 px (Shift+arrow: 10 px) |
 | Re-aim an arrow or line | Click it, then drag the round handle on either end |
 | Resize an annotation | Select it and drag a square corner handle (Shift keeps proportions). Or press **]** / **=** to enlarge and **[** / **-** to shrink (Shift: bigger steps) |
-| Thicker / thinner, bigger / smaller text | With the annotation selected (Move tool), scroll |
+| Resize with the scroll wheel | Point at an annotation (with any tool) and scroll: thickness / text size, and an arrow's head grows with it. **⌥ + scroll** scales the whole shape |
 | Edit text | Double-click it |
 | Recolour / delete an annotation | Select it, then click a colour, or press **Delete** |
 | Line width / text size | Scroll |
@@ -39,7 +39,7 @@ LocalShot shows an icon in the Dock and in the menu bar (the viewfinder icon). C
 | Action | How |
 |---|---|
 | Start | **⌥⇧⌘2**, or menu bar → Record Screen (the hotkey can be changed under Recording Options) |
-| Choose what to record | Drag an area and press **Record** or **Return**. Click without dragging to record the full screen |
+| Choose what to record | Drag an area, adjust it with the handles or drag inside it to move it, then press **Record** or **Return**. Click without dragging to record the full screen |
 | Sound | Use the speaker and microphone buttons on the bar. Computer sound and microphone are mixed into one track (the microphone needs macOS 15+) |
 | Stop | Click the red **■ 0:12** timer in the menu bar, press the hotkey again, or click the Dock icon |
 | Clicks | Each click shows a ring in the video: yellow for left-click, blue for right-click. Toggle with **Highlight Clicks** |
