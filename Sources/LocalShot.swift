@@ -1564,6 +1564,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var statusItem: NSStatusItem!
     private let hotKey = HotKey()
     private let recording = RecordingController()
+    private var editors: [VideoEditor] = []
     private var session: CaptureSession?
     private var capturing = false
 
@@ -1593,9 +1594,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         recording.showAlert = { [weak self] title, text in self?.alert(title, text) }
         recording.showPermissionAlert = { [weak self] in self?.showPermissionAlert() }
         recording.onHotkeyChange = { [weak self] opt in self?.hotKey.register(id: 2, opt) }
+        recording.openEditor = { [weak self] url in self?.openEditor(url) }
 
         hotKey.register(id: 1, hotkeyOptions[Settings.hotkeyIndex])
         hotKey.register(id: 2, recordHotkeyOptions[Settings.recordHotkeyIndex])
+        hotKey.register(id: 3, pauseHotkey)
 
         if !CGPreflightScreenCaptureAccess() {
             CGRequestScreenCaptureAccess()
@@ -1615,6 +1618,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         captureItem = item("Take Screenshot", #selector(captureFromMenu))
         menu.addItem(captureItem)
         for it in recording.makeMenuItems() { menu.addItem(it) }
+        menu.addItem(item("Edit Video…", #selector(chooseVideoToEdit)))
         menu.addItem(.separator())
 
         let hotkeyMenu = NSMenu()
@@ -1654,10 +1658,42 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         recording.updateMenu()
     }
 
+    // MARK: Video editor
+
+    func openEditor(_ url: URL) {
+        let editor = VideoEditor(url: url)
+        editor.onClose = { [weak self] closed in
+            self?.editors.removeAll { $0 === closed }
+        }
+        editors.append(editor)
+        Task { @MainActor in await editor.show() }
+    }
+
+    @objc func chooseVideoToEdit() {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.movie]
+        panel.allowsMultipleSelection = false
+        panel.directoryURL = Settings.saveDirectory
+        panel.message = "Choose a video to trim and annotate"
+        NSApp.activate(ignoringOtherApps: true)
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        openEditor(url)
+    }
+
+    /// Videos dropped on the Dock icon or opened with LocalShot.
+    func application(_ application: NSApplication, open urls: [URL]) {
+        for url in urls {
+            if let type = UTType(filenameExtension: url.pathExtension), type.conforms(to: .movie) {
+                openEditor(url)
+            }
+        }
+    }
+
     func hotKeyPressed(_ id: UInt32) {
         switch id {
         case 1: startCapture()
         case 2: if session == nil, !capturing { recording.toggle() }
+        case 3: recording.togglePause()
         default: break
         }
     }
@@ -1781,6 +1817,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                              action: #selector(RecordingController.toggle), keyEquivalent: "")
         rec.target = recording
         menu.addItem(rec)
+        if recording.isRecording {
+            let pause = NSMenuItem(title: recording.isPaused ? "Resume Recording" : "Pause Recording",
+                                   action: #selector(RecordingController.togglePause), keyEquivalent: "")
+            pause.target = recording
+            menu.addItem(pause)
+        }
+        menu.addItem(item("Edit Video…", #selector(chooseVideoToEdit)))
         menu.addItem(item("Open Screenshots Folder", #selector(openFolder)))
         return menu
     }
@@ -1799,6 +1842,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                              action: #selector(RecordingController.toggle), keyEquivalent: "")
         rec.target = recording
         appMenu.addItem(rec)
+        appMenu.addItem(item("Edit Video…", #selector(chooseVideoToEdit)))
         appMenu.addItem(item("Open Screenshots Folder", #selector(openFolder)))
         appMenu.addItem(.separator())
         appMenu.addItem(NSMenuItem(title: "Hide LocalShot", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h"))

@@ -41,11 +41,28 @@ LocalShot shows an icon in the Dock and in the menu bar (the viewfinder icon). C
 | Start | **⌥⇧⌘2**, or menu bar → Record Screen (the hotkey can be changed under Recording Options) |
 | Choose what to record | Drag an area, adjust it with the handles or drag inside it to move it, then press **Record** or **Return**. Click without dragging to record the full screen |
 | Sound | Use the speaker and microphone buttons on the bar. Computer sound and microphone are mixed into one track (the microphone needs macOS 15+) |
+| Pause / resume | Click the **⏸** button next to the timer, or press **⌥⇧⌘P**. While paused, the timer and border turn orange and nothing is recorded, and the video continues without a gap |
 | Stop | Click the red **■ 0:12** timer in the menu bar, press the hotkey again, or click the Dock icon |
 | Clicks | Each click shows a ring in the video: yellow for left-click, blue for right-click. Toggle with **Highlight Clicks** |
 | Keystrokes | Shortcuts you press appear as a pill at the top of the recording (for example **⌘ Z**, **⇧⌘ S**, **⎋ Esc**). Needs **Accessibility** permission. Ordinary typing is hidden unless you turn on **Show All Typing** |
 
 The recording is saved as an H.264/AAC **.mp4** in `~/Pictures/LocalShot` (or your chosen folder). The file is copied to the clipboard, so ⌘V pastes the video into Finder, Slack or Mail, and it's shown in Finder. A 3-2-1 countdown, a frame rate of 30 or 60 fps, and showing the file in Finder can be changed under **Recording Options**. A solid red border marks the recorded area on screen, including in full-screen recordings, and never appears in the video. Recordings larger than 4K are scaled down to fit 3840×2160.
+
+### Video editor
+
+The editor opens automatically when you stop a recording (switch this off with **Open Editor After Recording**). You can also open it with **Edit Video…** in the menu, or by dropping any .mp4/.mov file on the Dock icon.
+
+| Action | How |
+|---|---|
+| Trim | Drag the yellow ends of the thumbnail strip. Click or drag inside the strip to scrub |
+| Play / pause | **Space**, or the play button. **←/→** step one frame (Shift: 1 second) |
+| Annotate | Pick Arrow **A**, Line **L**, Box **R**, Pen **P**, Marker **M** or Text **T**, then draw on the video. Each annotation shows for 3 s from the playhead |
+| Spotlight **S** | Draw a box. Everything outside it is dimmed |
+| Blur **B** | Draw a box over anything private. It shows as a grey box in the editor and is blurred in the exported video |
+| Timing | Every annotation has a bar under the strip. Drag the bar to move it in time, or drag its ends to make it show longer or shorter |
+| Fade in/out | The checkbox applies to the selected annotation and new ones (on by default) |
+| Edit | Move tool **V** to drag. Scroll over an annotation to resize it (⌥ + scroll scales the whole shape). Colour swatches recolour the selection. **Delete** removes it, **⌘Z** undoes |
+| Export | **Export MP4** (⌘E) saves *name (edited).mp4* next to the original and copies it to the clipboard. The original is never changed |
 
 ### Smart guides and rulers
 

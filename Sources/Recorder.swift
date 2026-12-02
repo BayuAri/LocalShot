@@ -18,6 +18,9 @@ let recordHotkeyOptions: [HotkeyOption] = [
     HotkeyOption(title: "⌥⌘R", keyCode: kVK_ANSI_R, modifiers: optionKey | cmdKey),
 ]
 
+/// Pauses / resumes a running recording.
+let pauseHotkey = HotkeyOption(title: "⌥⇧⌘P", keyCode: kVK_ANSI_P, modifiers: optionKey | shiftKey | cmdKey)
+
 /// Recording the microphone through ScreenCaptureKit needs macOS 15.
 var microphoneSupported: Bool {
     if #available(macOS 15.0, *) { return true }
@@ -473,6 +476,9 @@ func makeClickThroughWindow(frame: NSRect, view: NSView) -> NSWindow {
 /// Solid red border around the recorded area, with a soft dark edge so it shows
 /// on light and dark backgrounds. It is excluded from the video.
 final class OutlineView: NSView {
+    /// Orange and dashed while the recording is paused.
+    var paused = false { didSet { needsDisplay = true } }
+
     override func draw(_ dirtyRect: NSRect) {
         let r = bounds.insetBy(dx: 3, dy: 3)
         let shadow = NSBezierPath(rect: r)
@@ -481,7 +487,8 @@ final class OutlineView: NSView {
         shadow.stroke()
         let line = NSBezierPath(rect: r)
         line.lineWidth = 3
-        NSColor.systemRed.setStroke()
+        if paused { line.setLineDash([10, 6], count: 2, phase: 0) }
+        (paused ? NSColor.systemOrange : NSColor.systemRed).setStroke()
         line.stroke()
     }
 }
@@ -611,6 +618,13 @@ final class RecordingWriter: NSObject, SCStreamOutput, SCStreamDelegate, @unchec
     private let micInput: AVAssetWriterInput?
     private var started = false
     private var lastVideo: CMSampleBuffer?
+    private var lastVideoPTS: CMTime?
+    private var lastAudioEnd: [ObjectIdentifier: CMTime] = [:]
+    // Pausing: samples are dropped while paused, and everything after a pause is
+    // shifted back by the paused time so the video has no gap.
+    private var paused = false
+    private var pauseStart: CMTime?
+    private var offset = CMTime.zero
     var onStreamError: ((Error) -> Void)?
 
     init(url: URL, width: Int, height: Int, fps: Int, systemAudio: Bool, microphone: Bool) throws {
@@ -665,37 +679,78 @@ final class RecordingWriter: NSObject, SCStreamOutput, SCStreamDelegate, @unchec
         super.init()
     }
 
-    func stream(_ stream: SCStream, didOutputSampleBuffer sampleBuffer: CMSampleBuffer,
+    /// Call on the capture queue.
+    func setPaused(_ pause: Bool) {
+        let now = CMClockGetTime(CMClockGetHostTimeClock())
+        if pause, !paused {
+            paused = true
+            pauseStart = now
+        } else if !pause, paused, let start = pauseStart {
+            offset = offset + (now - start)
+            paused = false
+            pauseStart = nil
+        }
+    }
+
+    /// The buffer re-timed by the total paused duration.
+    private func shifted(_ buffer: CMSampleBuffer) -> CMSampleBuffer? {
+        guard offset > .zero else { return buffer }
+        var count: CMItemCount = 0
+        CMSampleBufferGetSampleTimingInfoArray(buffer, entryCount: 0, arrayToFill: nil, entriesNeededOut: &count)
+        guard count > 0 else { return nil }
+        var timings = [CMSampleTimingInfo](repeating: CMSampleTimingInfo(), count: count)
+        CMSampleBufferGetSampleTimingInfoArray(buffer, entryCount: count, arrayToFill: &timings, entriesNeededOut: &count)
+        for i in timings.indices {
+            timings[i].presentationTimeStamp = timings[i].presentationTimeStamp - offset
+            if timings[i].decodeTimeStamp.isValid {
+                timings[i].decodeTimeStamp = timings[i].decodeTimeStamp - offset
+            }
+        }
+        var out: CMSampleBuffer?
+        CMSampleBufferCreateCopyWithNewTiming(allocator: nil, sampleBuffer: buffer, sampleTimingEntryCount: count,
+                                              sampleTimingArray: &timings, sampleBufferOut: &out)
+        return out
+    }
+
+    func stream(_ stream: SCStream, didOutputSampleBuffer rawBuffer: CMSampleBuffer,
                 of type: SCStreamOutputType) {
-        guard sampleBuffer.isValid, writer.status != .failed else { return }
+        guard rawBuffer.isValid, writer.status != .failed, !paused else { return }
 
         if type == .screen {
             // Skip idle/blank frames: only complete frames carry new pixels.
-            guard let attachments = CMSampleBufferGetSampleAttachmentsArray(sampleBuffer, createIfNecessary: false)
+            guard let attachments = CMSampleBufferGetSampleAttachmentsArray(rawBuffer, createIfNecessary: false)
                     as? [[SCStreamFrameInfo: Any]],
                   let raw = attachments.first?[.status] as? Int,
-                  let status = SCFrameStatus(rawValue: raw), status == .complete
+                  let status = SCFrameStatus(rawValue: raw), status == .complete,
+                  let sampleBuffer = shifted(rawBuffer)
             else { return }
+            let pts = sampleBuffer.presentationTimeStamp
+            if let last = lastVideoPTS, pts <= last { return }
 
             if !started {
                 guard writer.startWriting() else { return }
                 writer.startSession(atSourceTime: sampleBuffer.presentationTimeStamp)
                 started = true
             }
-            if videoInput.isReadyForMoreMediaData {
-                videoInput.append(sampleBuffer)
+            if videoInput.isReadyForMoreMediaData, videoInput.append(sampleBuffer) {
                 lastVideo = sampleBuffer
+                lastVideoPTS = pts
             }
         } else if type == .audio {
-            append(sampleBuffer, to: systemInput)
+            append(rawBuffer, to: systemInput)
         } else if #available(macOS 15.0, *), type == .microphone {
-            append(sampleBuffer, to: micInput)
+            append(rawBuffer, to: micInput)
         }
     }
 
-    private func append(_ buffer: CMSampleBuffer, to input: AVAssetWriterInput?) {
-        guard started, let input, input.isReadyForMoreMediaData else { return }
-        input.append(buffer)
+    private func append(_ raw: CMSampleBuffer, to input: AVAssetWriterInput?) {
+        guard started, let input, input.isReadyForMoreMediaData, let buffer = shifted(raw) else { return }
+        let key = ObjectIdentifier(input)
+        let pts = buffer.presentationTimeStamp
+        if let end = lastAudioEnd[key], pts < end { return }   // never overlap after a pause
+        if input.append(buffer) {
+            lastAudioEnd[key] = pts + buffer.duration
+        }
     }
 
     func stream(_ stream: SCStream, didStopWithError error: Error) {
@@ -710,7 +765,8 @@ final class RecordingWriter: NSObject, SCStreamOutput, SCStreamDelegate, @unchec
             return
         }
         // Repeat the last frame at "now" so a still screen doesn't cut the video short.
-        let end = CMClockGetTime(CMClockGetHostTimeClock())
+        let now = CMClockGetTime(CMClockGetHostTimeClock())
+        let end = (paused ? (pauseStart ?? now) : now) - offset
         if let last = lastVideo, end > last.presentationTimeStamp, videoInput.isReadyForMoreMediaData {
             var timing = CMSampleTimingInfo(duration: .invalid, presentationTimeStamp: end,
                                             decodeTimeStamp: .invalid)
@@ -777,8 +833,13 @@ final class RecordingController: NSObject {
     var showAlert: (String, String) -> Void = { _, _ in }
     var showPermissionAlert: () -> Void = {}
     var onHotkeyChange: (HotkeyOption) -> Void = { _ in }
+    var openEditor: (URL) -> Void = { _ in }
 
     private(set) var isRecording = false
+    private(set) var isPaused = false
+    private var pausedTotal: TimeInterval = 0
+    private var pauseBegan: Date?
+    private var pauseItem: NSStatusItem?
     private var isPreparing = false
     private var isSaving = false
     private var selection: RecordSelection?
@@ -806,6 +867,7 @@ final class RecordingController: NSObject {
     private var clicksItem: NSMenuItem!
     private var keysItem: NSMenuItem!
     private var typingItem: NSMenuItem!
+    private var editorItem: NSMenuItem!
     private var fpsItems: [NSMenuItem] = []
     private var hotkeyItems: [NSMenuItem] = []
 
@@ -832,7 +894,8 @@ final class RecordingController: NSObject {
         clicksItem = item("Highlight Clicks", #selector(toggleClicks))
         keysItem = item("Show Keystrokes", #selector(toggleKeys))
         typingItem = item("Show All Typing (not just shortcuts)", #selector(toggleTyping))
-        for it in [soundItem!, micItem!, clicksItem!, keysItem!, typingItem!, countdownItem!, revealItem!] {
+        editorItem = item("Open Editor After Recording", #selector(toggleEditor))
+        for it in [soundItem!, micItem!, clicksItem!, keysItem!, typingItem!, countdownItem!, editorItem!, revealItem!] {
             options.addItem(it)
         }
         options.addItem(.separator())
@@ -875,6 +938,7 @@ final class RecordingController: NSObject {
         keysItem?.state = Settings.showKeystrokes ? .on : .off
         typingItem?.state = Settings.showAllTyping ? .on : .off
         typingItem?.isEnabled = Settings.showKeystrokes
+        editorItem?.state = Settings.openEditorAfterRecording ? .on : .off
         for it in fpsItems { it.state = it.tag == Settings.recordFPS ? .on : .off }
         for it in hotkeyItems { it.state = it.tag == Settings.recordHotkeyIndex ? .on : .off }
     }
@@ -886,6 +950,7 @@ final class RecordingController: NSObject {
     @objc private func toggleClicks() { Settings.highlightClicks.toggle() }
     @objc private func toggleKeys() { Settings.showKeystrokes.toggle() }
     @objc private func toggleTyping() { Settings.showAllTyping.toggle() }
+    @objc private func toggleEditor() { Settings.openEditorAfterRecording.toggle() }
     @objc private func chooseFPS(_ sender: NSMenuItem) { Settings.recordFPS = sender.tag }
 
     @objc private func chooseHotkey(_ sender: NSMenuItem) {
@@ -1036,6 +1101,9 @@ final class RecordingController: NSObject {
         self.stream = stream
         self.writer = writer
         isRecording = true
+        isPaused = false
+        pausedTotal = 0
+        pauseBegan = nil
         startDate = Date()
         startOverlays()
         showRecordingStatus()
@@ -1079,7 +1147,7 @@ final class RecordingController: NSObject {
     }
 
     private func showClick(at point: CGPoint, right: Bool) {
-        guard isRecording else { return }
+        guard isRecording, !isPaused else { return }
         let side: CGFloat = 54
         let frame = NSRect(x: point.x - side / 2, y: point.y - side / 2, width: side, height: side)
         let view = ClickRippleView(frame: NSRect(origin: .zero, size: frame.size),
@@ -1091,7 +1159,7 @@ final class RecordingController: NSObject {
     }
 
     private func showKey(_ token: KeyToken) {
-        guard isRecording else { return }
+        guard isRecording, !isPaused else { return }
         if token.isTyping, let last = keyTokens.last, last.isTyping {
             keyTokens[keyTokens.count - 1].text += token.text
         } else {
@@ -1132,10 +1200,55 @@ final class RecordingController: NSObject {
 
     @objc private func stopTapped() { stop() }
 
+    // MARK: Pause / resume
+
+    @objc func togglePause() {
+        guard isRecording, let writer else { return }
+        isPaused.toggle()
+        let pause = isPaused
+        queue.async { writer.setPaused(pause) }
+        if pause {
+            pauseBegan = Date()
+        } else if let began = pauseBegan {
+            pausedTotal += Date().timeIntervalSince(began)
+            pauseBegan = nil
+        }
+        (outline?.contentView as? OutlineView)?.paused = pause
+        updatePauseItem()
+        updateTimerTitle()
+    }
+
+    private var elapsed: TimeInterval {
+        let pausedNow = pauseBegan.map { Date().timeIntervalSince($0) } ?? 0
+        return max(0, Date().timeIntervalSince(startDate) - pausedTotal - pausedNow)
+    }
+
+    private func updateTimerTitle() {
+        guard isRecording, let button = statusItem?.button else { return }
+        let s = Int(elapsed)
+        button.title = String(format: " %d:%02d", s / 60, s % 60)
+        button.contentTintColor = isPaused ? .systemOrange : .systemRed
+    }
+
+    private func updatePauseItem() {
+        guard let button = pauseItem?.button else { return }
+        let symbol = isPaused ? "play.circle.fill" : "pause.circle.fill"
+        let img = NSImage(systemSymbolName: symbol, accessibilityDescription: isPaused ? "Resume" : "Pause")
+        img?.isTemplate = true
+        button.image = img
+        button.contentTintColor = isPaused ? .systemOrange : nil
+        button.toolTip = isPaused ? "Resume recording (⌥⇧⌘P)" : "Pause recording (⌥⇧⌘P)"
+    }
+
     func stop() {
         guard isRecording, let stream, let writer else { return }
         isRecording = false
         isSaving = true
+        isPaused = false
+        pausedTotal = 0
+        pauseBegan = nil
+        if let pauseItem { NSStatusBar.system.removeStatusItem(pauseItem) }
+        pauseItem = nil
         self.stream = nil
         self.writer = nil
         outline?.orderOut(nil)
@@ -1178,7 +1291,9 @@ final class RecordingController: NSObject {
         pb.clearContents()
         pb.writeObjects([url as NSURL])   // paste the .mp4 straight into Finder, Slack, Mail…
         NSSound(named: NSSound.Name("Glass"))?.play()
-        if Settings.revealRecording {
+        if Settings.openEditorAfterRecording {
+            openEditor(url)
+        } else if Settings.revealRecording {
             NSWorkspace.shared.activateFileViewerSelecting([url])
         }
     }
@@ -1199,10 +1314,15 @@ final class RecordingController: NSObject {
         button.target = self
         button.action = #selector(stopTapped)
 
+        let pause = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+        pause.button?.target = self
+        pause.button?.action = #selector(togglePause)
+        pauseItem = pause
+        updatePauseItem()
+
         tickTask = Task { @MainActor [weak self] in
             while let self, self.isRecording, !Task.isCancelled {
-                let s = Int(Date().timeIntervalSince(self.startDate))
-                self.statusItem?.button?.title = String(format: " %d:%02d", s / 60, s % 60)
+                self.updateTimerTitle()
                 try? await Task.sleep(nanoseconds: 500_000_000)
             }
         }
