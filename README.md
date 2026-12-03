@@ -61,7 +61,7 @@ The editor opens automatically when you stop a recording (switch this off with *
 | Blur **B** | Draw a box over anything private. It shows as a grey box in the editor and is blurred in the exported video |
 | Timing | Every annotation has a bar under the strip. Drag the bar to move it in time, or drag its ends to make it show longer or shorter |
 | Fade in/out | The checkbox applies to the selected annotation and new ones (on by default) |
-| Edit | Move tool **V** to drag. Scroll over an annotation to resize it (⌥ + scroll scales the whole shape). Colour swatches recolour the selection. **Delete** removes it, **⌘Z** undoes |
+| Edit | Click an annotation to select it, then drag it to move it. **Double-click text** to change the words (Esc cancels). Drag the **corner handles** to resize boxes, spotlights, blurs, pen strokes and text (Shift keeps proportions). Drag the **round end handles** to re-aim arrows and lines (Shift: 45°). Scroll to change thickness or text size (⌥ + scroll scales the whole shape). Colour swatches recolour the selection. **Delete** removes it, **⌘Z** undoes |
 | Export | **Export MP4** (⌘E) saves *name (edited).mp4* next to the original and copies it to the clipboard. The original is never changed |
 
 ### Smart guides and rulers

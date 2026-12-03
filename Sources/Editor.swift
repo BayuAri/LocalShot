@@ -304,7 +304,7 @@ final class VideoEditor: NSObject, NSWindowDelegate {
         timeLabel = NSTextField(labelWithString: "0:00.0 / 0:00.0")
         timeLabel.font = .monospacedDigitSystemFont(ofSize: 12, weight: .regular)
         let hint = NSTextField(labelWithString:
-            "Drag the yellow ends to trim · Drag bars below to time annotations · Scroll over an annotation to resize · Delete removes · ⌘Z undo")
+            "Drag the yellow ends to trim · Drag bars below to time annotations · Double-click text to edit · Drag handles or scroll to resize · Delete removes · ⌘Z undo")
         hint.font = .systemFont(ofSize: 11)
         hint.textColor = .secondaryLabelColor
         hint.lineBreakMode = .byTruncatingTail
@@ -724,11 +724,15 @@ final class EditorCanvas: NSView, NSTextFieldDelegate {
         case none
         case drawing(TimedAnnotation)
         case moving(UUID, TimedAnnotation, CGPoint)
+        case endpoint(UUID, TimedAnnotation, Int)               // arrow/line end
+        case corner(UUID, TimedAnnotation, Int, CGPoint)        // resize from a corner
     }
 
     private var drag: Drag = .none
     private var textField: NSTextField?
     private var textOrigin = CGPoint.zero
+    private var editingID: UUID?            // text annotation being re-edited
+    private let handleRadius: CGFloat = 9
     private var wheelAccumulator: CGFloat = 0
     private var lastScroll: (id: UUID, time: Date)?
 
@@ -786,7 +790,7 @@ final class EditorCanvas: NSView, NSTextFieldDelegate {
 
         NSGraphicsContext.saveGraphicsState()
         NSBezierPath(rect: vr).addClip()
-        for item in all.sorted(by: { $0.kind.drawOrder < $1.kind.drawOrder }) {
+        for item in all.sorted(by: { $0.kind.drawOrder < $1.kind.drawOrder }) where item.id != editingID {
             var alpha = item.opacity(at: t)
             if item.id == e.selectedID || item.id == drawingItem?.id { alpha = max(alpha, 0.5) }
             guard alpha > 0.01 else { continue }
@@ -823,15 +827,79 @@ final class EditorCanvas: NSView, NSTextFieldDelegate {
             ctx.endTransparencyLayer()
             ctx.restoreGState()
         }
-        if let id = e.selectedID, let item = all.first(where: { $0.id == id }) {
-            let pad = max(4, item.shape.width * scale / 2 + 3)
-            let box = NSBezierPath(rect: toView(annotationBounds(item.shape)).insetBy(dx: -pad, dy: -pad))
-            box.lineWidth = 1.5
-            box.setLineDash([4, 3], count: 2, phase: 0)
-            NSColor.controlAccentColor.setStroke()
-            box.stroke()
+        if let id = e.selectedID, id != editingID, let item = all.first(where: { $0.id == id }) {
+            if isLine(item) {
+                for c in endpointHandles(item) {
+                    let dot = NSBezierPath(ovalIn: NSRect(x: c.x - 5, y: c.y - 5, width: 10, height: 10))
+                    NSColor.white.setFill()
+                    dot.fill()
+                    dot.lineWidth = 2
+                    NSColor.controlAccentColor.setStroke()
+                    dot.stroke()
+                }
+            } else {
+                let box = NSBezierPath(rect: paddedViewRect(item))
+                box.lineWidth = 1.5
+                box.setLineDash([4, 3], count: 2, phase: 0)
+                NSColor.controlAccentColor.setStroke()
+                box.stroke()
+                for c in cornerHandles(item) {
+                    let r = NSRect(x: c.x - 4.5, y: c.y - 4.5, width: 9, height: 9)
+                    NSColor.white.setFill()
+                    NSBezierPath(rect: r).fill()
+                    let edge = NSBezierPath(rect: r)
+                    edge.lineWidth = 1.5
+                    NSColor.controlAccentColor.setStroke()
+                    edge.stroke()
+                }
+            }
         }
         NSGraphicsContext.restoreGraphicsState()
+    }
+
+    // MARK: Handles
+
+    private func isLine(_ it: TimedAnnotation) -> Bool {
+        it.kind == .shape && (it.shape.tool == .line || it.shape.tool == .arrow)
+    }
+
+    private func viewPoint(_ v: CGPoint) -> CGPoint {
+        CGPoint(x: videoRect.minX + v.x * scale, y: videoRect.minY + v.y * scale)
+    }
+
+    private func paddedViewRect(_ it: TimedAnnotation) -> NSRect {
+        let pad = max(4, it.shape.width * scale / 2 + 3)
+        return toView(annotationBounds(it.shape)).insetBy(dx: -pad, dy: -pad)
+    }
+
+    private func endpointHandles(_ it: TimedAnnotation) -> [CGPoint] {
+        isLine(it) ? it.shape.points.prefix(2).map(viewPoint) : []
+    }
+
+    /// TL, TR, BL, BR of the selection box (view coordinates).
+    private func cornerHandles(_ it: TimedAnnotation) -> [CGPoint] {
+        guard !isLine(it) else { return [] }
+        let r = paddedViewRect(it)
+        return [CGPoint(x: r.minX, y: r.minY), CGPoint(x: r.maxX, y: r.minY),
+                CGPoint(x: r.minX, y: r.maxY), CGPoint(x: r.maxX, y: r.maxY)]
+    }
+
+    /// Scales relative to `anchor`; text keeps its proportions and changes font size.
+    private func scaled(_ a: Annotation, anchor: CGPoint, sx: CGFloat, sy: CGFloat) -> Annotation {
+        var out = a
+        if a.tool == .text {
+            out.fontSize = min(max(8, a.fontSize * sx), 600)
+            let k = out.fontSize / a.fontSize
+            let b = annotationBounds(a)
+            let x = b.minX < anchor.x - 0.5 ? anchor.x - (anchor.x - b.minX) * k : anchor.x
+            let y = b.minY < anchor.y - 0.5 ? anchor.y - (anchor.y - b.minY) * k : anchor.y
+            out.points = [CGPoint(x: x, y: y)]
+        } else {
+            out.points = a.points.map {
+                CGPoint(x: anchor.x + ($0.x - anchor.x) * sx, y: anchor.y + ($0.y - anchor.y) * sy)
+            }
+        }
+        return out
     }
 
     // MARK: Hit testing
@@ -861,6 +929,26 @@ final class EditorCanvas: NSView, NSTextFieldDelegate {
         let p = convert(event.locationInWindow, from: nil)
         let v = clampVideo(toVideo(p))
         e.pause()
+
+        // Handles of the selected annotation: re-aim an arrow/line or resize from a corner.
+        if let id = e.selectedID, let it = e.item(id) {
+            if let k = endpointHandles(it).firstIndex(where: { hypot($0.x - p.x, $0.y - p.y) <= handleRadius }) {
+                e.pushHistory()
+                drag = .endpoint(id, it, k)
+                return
+            }
+            if let c = cornerHandles(it).firstIndex(where: { hypot($0.x - p.x, $0.y - p.y) <= handleRadius }) {
+                e.pushHistory()
+                drag = .corner(id, it, c, v)
+                return
+            }
+        }
+
+        // Double-click text to change its words.
+        if event.clickCount == 2, let id = hit(v), let it = e.item(id), it.kind == .shape, it.shape.tool == .text {
+            editText(it)
+            return
+        }
 
         let tool = e.tool
         if tool == .move || (tool != .pen && tool != .marker && hit(v) != nil) {
@@ -908,6 +996,42 @@ final class EditorCanvas: NSView, NSTextFieldDelegate {
                 it.shape.points[1] = v
             }
             drag = .drawing(it)
+        case .endpoint(let id, var it, let k):
+            var q = v
+            if event.modifierFlags.contains(.shift) {   // snap to 45°
+                let o = it.shape.points[1 - k]
+                let step = CGFloat.pi / 4
+                let ang = (atan2(q.y - o.y, q.x - o.x) / step).rounded() * step
+                let len = hypot(q.x - o.x, q.y - o.y)
+                q = clampVideo(CGPoint(x: o.x + len * cos(ang), y: o.y + len * sin(ang)))
+            }
+            it.shape.points[k] = q
+            it.id = id
+            e.update(it)
+        case .corner(let id, let original, let c, let start):
+            let b = annotationBounds(original.shape)
+            let corners = [CGPoint(x: b.minX, y: b.minY), CGPoint(x: b.maxX, y: b.minY),
+                           CGPoint(x: b.minX, y: b.maxY), CGPoint(x: b.maxX, y: b.maxY)]
+            let moving = corners[c], anchor = corners[3 - c]
+            let target = clampVideo(CGPoint(x: moving.x + v.x - start.x, y: moving.y + v.y - start.y))
+            func ratio(_ new: CGFloat, _ old: CGFloat, _ a: CGFloat) -> CGFloat {
+                let span = old - a
+                guard abs(span) > 1 else { return 1 }
+                return max((new - a) / span, 8 / abs(span))
+            }
+            var sx = ratio(target.x, moving.x, anchor.x)
+            var sy = ratio(target.y, moving.y, anchor.y)
+            if b.width <= 1 { sx = sy }
+            if b.height <= 1 { sy = sx }
+            if original.shape.tool == .text || event.modifierFlags.contains(.shift) {
+                let k = abs(sx - 1) > abs(sy - 1) ? sx : sy
+                sx = k
+                sy = k
+            }
+            var it = original
+            it.shape = scaled(original.shape, anchor: anchor, sx: sx, sy: sy)
+            it.id = id
+            e.update(it)
         case .moving(let id, let original, let start):
             var it = original
             let dx = v.x - start.x, dy = v.y - start.y
@@ -932,6 +1056,9 @@ final class EditorCanvas: NSView, NSTextFieldDelegate {
                 e.items.append(it)
                 e.selectedID = it.id
             }
+        case .endpoint(let id, let original, _), .corner(let id, let original, _, _):
+            if let now = e.item(id), now.shape.points == original.shape.points,
+               now.shape.fontSize == original.shape.fontSize { e.dropLastHistory() }
         case .moving(let id, let original, _):
             if e.item(id)?.shape.points == original.shape.points { e.dropLastHistory() }
         case .none:
@@ -1011,11 +1138,20 @@ final class EditorCanvas: NSView, NSTextFieldDelegate {
 
     // MARK: Text
 
-    private func beginText(at v: CGPoint) {
+    private func editText(_ it: TimedAnnotation) {
         guard let e = editor else { return }
-        let f = NSTextField(string: "")
-        f.font = textFont(e.fontSize * scale)
-        f.textColor = e.color
+        e.pushHistory()
+        editingID = it.id
+        e.selectedID = it.id
+        beginText(at: it.shape.points[0], text: it.shape.text, color: it.shape.color, size: it.shape.fontSize)
+    }
+
+    private func beginText(at v: CGPoint, text: String = "", color: NSColor? = nil, size: CGFloat? = nil) {
+        guard let e = editor else { return }
+        let pointSize = size ?? e.fontSize
+        let f = NSTextField(string: text)
+        f.font = textFont(pointSize * scale)
+        f.textColor = color ?? e.color
         f.isBordered = false
         f.isBezeled = false
         f.drawsBackground = true
@@ -1025,12 +1161,15 @@ final class EditorCanvas: NSView, NSTextFieldDelegate {
         f.cell?.isScrollable = true
         f.cell?.wraps = false
         let vr = videoRect
+        let width = max(180, f.attributedStringValue.size().width + 24)
         f.frame = NSRect(x: vr.minX + v.x * scale - 2, y: vr.minY + v.y * scale,
-                         width: 180, height: ceil(e.fontSize * scale * 1.35))
+                         width: width, height: ceil(pointSize * scale * 1.35))
         addSubview(f)
         window?.makeFirstResponder(f)
+        f.currentEditor()?.selectedRange = NSRange(location: (text as NSString).length, length: 0)
         textField = f
         textOrigin = v
+        needsDisplay = true
     }
 
     func textColorChanged(_ color: NSColor) {
@@ -1044,6 +1183,10 @@ final class EditorCanvas: NSView, NSTextFieldDelegate {
 
     func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
         if commandSelector == #selector(NSResponder.cancelOperation(_:)) {
+            if editingID != nil {       // Esc: keep the text as it was
+                editingID = nil
+                editor?.dropLastHistory()
+            }
             removeTextField()
             return true
         }
@@ -1066,8 +1209,25 @@ final class EditorCanvas: NSView, NSTextFieldDelegate {
         guard let f = textField, let e = editor else { return }
         let text = f.stringValue
         let color = f.textColor ?? e.color
+        let editing = editingID
+        editingID = nil
         removeTextField()
-        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        let empty = text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+
+        if let id = editing, var it = e.item(id) {
+            // Undo step was recorded when editing began.
+            if empty {
+                e.items.removeAll { $0.id == id }
+                e.selectedID = nil
+            } else {
+                it.shape.text = text
+                it.shape.color = color
+                e.update(it)
+                e.selectedID = id
+            }
+            return
+        }
+        guard !empty else { return }
         let (start, end) = e.newRange()
         let shape = Annotation(tool: .text, color: color, width: 0, points: [textOrigin],
                                text: text, fontSize: e.fontSize)
