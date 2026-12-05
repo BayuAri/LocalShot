@@ -243,8 +243,9 @@ final class RecordSelectView: NSView {
         let img = NSImage(systemSymbolName: symbol, accessibilityDescription: tip)
         let b: NSButton
         if let title {
-            b = NSButton(title: title, image: img ?? NSImage(), target: self, action: action)
+            b = NSButton(title: " " + title, image: img ?? NSImage(), target: self, action: action)
             b.imagePosition = .imageLeading
+            b.imageHugsTitle = true          // keep the icon next to the word, centred together
         } else if let img {
             b = NSButton(image: img, target: self, action: action)
         } else {
