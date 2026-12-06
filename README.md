@@ -12,8 +12,39 @@ Press a hotkey, drag over part of the screen, mark it up with arrows, boxes and 
 
 ---
 
+## Built by a QA engineer, for QA work
+
+LocalShot was built by a QA engineer to cover the evidence-gathering part of everyday testing work: capture the defect, point at it, and get it into the ticket fast. It does that without sending anything to a third-party server.
+
+**Why local-only matters in QA.** Testers routinely capture staging and internal environments, test accounts, client products under NDA, and real customer data. Many screenshot tools upload captures to the cloud, or generate share links, by default. LocalShot never makes a network call, so evidence stays on the tester's machine until it is pasted into the team's own tracker.
+
+### How it maps to real QA tasks
+
+| QA task | What LocalShot gives you |
+|---|---|
+| **Filing a bug with a screenshot** | Hotkey → select the area → arrow at the defect, box around it, text label (e.g. *Expected: 3 items · Actual: 2*) → **copy** → paste straight into Jira, Linear, Azure DevOps or a GitHub issue |
+| **Visual / layout bugs** | Smart guides show **pixel sizes and distances** while you draw, so you can report "the button is 12 px off-centre" or "padding is 16 px instead of 24 px" with the measurement visible in the screenshot |
+| **Steps-to-reproduce videos** | Record just the app window area. **Clicks show as rings and shortcuts as on-screen keys**, so developers see exactly what was clicked and pressed, with no narration needed |
+| **Long or flaky reproductions** | **Pause** while you reset test data, wait for a deploy or retry a step. The paused time is cut out, so the video only shows the steps that matter |
+| **Protecting sensitive data** | Typing is **hidden by default** in recordings, so passwords entered during login flows don't end up in the video. On macOS, **blur** emails, tokens or customer details in the editor before sharing |
+| **Making the defect obvious** | On macOS, **trim** the video to the failing moment, add **timed arrows and labels**, and use **spotlight** to dim everything except the broken element |
+| **Cross-platform testing** | The same tool and the same workflow on macOS, Windows and Linux test machines |
+| **Restricted or offline labs** | Works fully offline, with no account and no sign-in, which also suits locked-down client laptops and air-gapped test environments |
+
+### Example: a bug report in under a minute
+
+1. Reproduce the issue, then press **Ctrl+Shift+2** (**⇧⌘2** on macOS).
+2. Drag over the broken part of the page.
+3. Press **A** and draw an arrow at the problem, **R** to box it, then **T** to type *"Total should be $120.00"*.
+4. Press **Enter** to copy, and paste it into the ticket.
+
+For behaviour bugs, press **Ctrl+Shift+Alt+2** (**⌥⇧⌘2** on macOS) instead, record the steps, and stop. The `.mp4` is ready to attach, with every click and shortcut visible.
+
+---
+
 ## Contents
 
+- [Built by a QA engineer, for QA work](#built-by-a-qa-engineer-for-qa-work)
 - [Download and install](#download-and-install)
 - [Screenshots](#screenshots)
 - [Smart guides](#smart-guides)
@@ -153,7 +184,7 @@ The editor opens when you stop a recording. You can also open it with **Edit Vid
 
 **Windows**
 - **Print Screen opens the Snipping Tool (Windows 11):** use **Ctrl+Shift+2**, or turn off *Settings → Accessibility → Keyboard → Use the Print screen key to open screen capture*.
-- **Recording:** uses the bundled ffmpeg with Desktop Duplication and the built-in Windows H.264 encoder, with automatic fallbacks (for example over Remote Desktop). The border and control bar are hidden from the video.
+- **Recording:** uses the bundled ffmpeg (Desktop Duplication capture, H.264 video), with automatic fallbacks, for example over Remote Desktop. The border and control bar are hidden from the video.
 
 **Linux**
 - **Screenshots** work on X11 and Wayland. On Wayland the desktop may ask for permission.

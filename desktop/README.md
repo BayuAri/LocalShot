@@ -17,7 +17,7 @@ A tray app built with [Tauri 2](https://tauri.app): Rust for the system side (ho
 
 ### Recording pipeline
 
-- **Windows:** the bundled `ffmpeg.exe` captures with `ddagrab` (Desktop Duplication) and encodes with Media Foundation H.264, falling back to `gdigrab`, OpenH264 or MPEG-4. Computer sound (WASAPI loopback) and the microphone are captured with cpal into WAV files and mixed in when the recording finishes. The border and control bar use `WDA_EXCLUDEFROMCAPTURE`, so they're never recorded.
+- **Windows:** the bundled `ffmpeg.exe` captures with `ddagrab` (Desktop Duplication) and encodes H.264 with OpenH264, falling back to Media Foundation, `gdigrab` or MPEG-4. Computer sound (WASAPI loopback) and the microphone are captured with cpal into WAV files and mixed in when the recording finishes. The border and control bar use `WDA_EXCLUDEFROMCAPTURE`, so they're never recorded.
 - **Linux (X11):** the system ffmpeg captures with `x11grab` + libx264, and sound comes from PulseAudio/PipeWire (`@DEFAULT_MONITOR@` and the default microphone).
 - **Pause:** each pause ends an ffmpeg segment; at the end the segments are joined without re-encoding.
 
@@ -31,4 +31,4 @@ npx tauri dev       # run
 npx tauri build     # installer / packages for this OS
 ```
 
-On Windows, place an `ffmpeg.exe` at `src-tauri/binaries/ffmpeg-x86_64-pc-windows-msvc.exe` first (CI downloads the LGPL FFmpeg 7.1 build automatically). The Linux packages are built on Ubuntu 24.04 and need PipeWire 1.0+.
+On Windows, place an `ffmpeg.exe` at `src-tauri/binaries/ffmpeg-x86_64-pc-windows-msvc.exe` first (CI downloads the newest static LGPL build from BtbN/FFmpeg-Builds automatically). The Linux packages are built on Ubuntu 24.04 and need PipeWire 1.0+.

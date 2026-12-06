@@ -221,10 +221,16 @@ fn dxgi_output_index(x: i32, y: i32) -> u32 {
 }
 
 /// Windows capture/encoder combinations, best first. If one can't start (no Desktop
-/// Duplication over Remote Desktop, no Media Foundation H.264 on "N" editions…), the
-/// next is tried.
+/// Duplication over Remote Desktop, an encoder missing from the ffmpeg build…), the next
+/// is tried. The bundled LGPL ffmpeg has OpenH264; Media Foundation is used if present.
 #[cfg(windows)]
-const WINDOWS_VARIANTS: [(&str, &str); 4] = [("ddagrab", "h264_mf"), ("ddagrab", "libopenh264"), ("gdigrab", "h264_mf"), ("gdigrab", "mpeg4")];
+const WINDOWS_VARIANTS: [(&str, &str); 5] = [
+    ("ddagrab", "libopenh264"),
+    ("ddagrab", "h264_mf"),
+    ("gdigrab", "libopenh264"),
+    ("gdigrab", "h264_mf"),
+    ("gdigrab", "mpeg4"),
+];
 
 #[cfg(windows)]
 pub const VARIANTS: usize = WINDOWS_VARIANTS.len();
