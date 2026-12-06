@@ -1,8 +1,9 @@
-name: Build macOS DMG
+name: macOS app
 
 on:
   push:
     branches: [main]
+    paths: ["macos/**", ".github/workflows/macos.yml"]
     tags: ["v*"]
   workflow_dispatch:
 
@@ -12,6 +13,9 @@ permissions:
 jobs:
   build:
     runs-on: macos-15
+    defaults:
+      run:
+        working-directory: macos
     steps:
       - uses: actions/checkout@v4
 
@@ -24,11 +28,13 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: LocalShot-dmg
-          path: build/LocalShot.dmg
+          name: LocalShot-macOS
+          path: macos/build/LocalShot.dmg
 
-      - name: Publish release
+      - name: Attach to release
         if: startsWith(github.ref, 'refs/tags/v')
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" build/LocalShot.dmg --title "LocalShot $GITHUB_REF_NAME" --generate-notes
+        run: |
+          gh release create "$GITHUB_REF_NAME" --title "LocalShot $GITHUB_REF_NAME" --generate-notes 2>/dev/null || true
+          gh release upload "$GITHUB_REF_NAME" build/LocalShot.dmg --clobber
