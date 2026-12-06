@@ -43,6 +43,7 @@ const state = {
   lastScroll: null,
   drawAnchor: null,
   record: false,         // record mode: choose an area to record instead of annotating
+  long: false,           // long mode: choose an area to scroll and stitch
   sound: true,
   mic: true,
 };
@@ -165,7 +166,9 @@ function render() {
   if (!s) {
     const hint = state.record
       ? "Drag to choose an area to record   ·   Click for the full screen   ·   Esc to cancel"
-      : "Drag to select an area   ·   Esc to cancel";
+      : state.long
+        ? "Drag over the part that scrolls   ·   Click for the full screen   ·   Esc to cancel"
+        : "Drag to select an area   ·   Esc to cancel";
     pill(c, hint, (W - pillWidth(hint)) / 2, H * 0.08);
     return;
   }
@@ -217,8 +220,8 @@ function render() {
   c.strokeStyle = "rgba(0,0,0,0.6)";
   c.strokeRect(s.x - 0.5, s.y - 0.5, s.w + 1, s.h + 1);
   c.setLineDash([5, 4]);
-  c.strokeStyle = state.record ? "#ff3b30" : "#fff";
-  if (state.record) c.lineWidth = 2;
+  c.strokeStyle = state.record ? "#ff3b30" : state.long ? "#0a84ff" : "#fff";
+  if (state.record || state.long) c.lineWidth = 2;
   c.strokeRect(s.x - 0.5, s.y - 0.5, s.w + 1, s.h + 1);
   c.restore();
   if (!toolbarEl.hidden || state.drag?.type === "resizeSel") rectHandles(s).forEach((p) => squareHandle(c, p));
@@ -374,8 +377,32 @@ async function startRecording(full) {
   }
 }
 
+function buildLongToolbar() {
+  const go = button("long", "Scroll and capture this area (Enter)", () => startLong(false));
+  go.className = "record long";
+  go.insertAdjacentHTML("beforeend", "<span>Capture</span>");
+  separator();
+  button("close", "Cancel (Esc)", closeAll);
+  toolbarEl.addEventListener("pointerdown", (e) => e.stopPropagation());
+}
+
+/** Hand the chosen area (physical pixels of this monitor) to the long screenshot. */
+async function startLong(full) {
+  const s = state.sel;
+  const k = state.scale;
+  const area = full || !s
+    ? { x: 0, y: 0, w: 0, h: 0, full: true }
+    : { x: Math.round(s.x * k), y: Math.round(s.y * k), w: Math.round(s.w * k), h: Math.round(s.h * k), full: false };
+  try {
+    await invoke("start_long", { index, ...area });
+  } catch (err) {
+    console.error(err);
+  }
+}
+
 function buildToolbar() {
   if (state.record) { buildRecordToolbar(); return; }
+  if (state.long) { buildLongToolbar(); return; }
   for (const [tool, icon, title] of TOOLS) {
     const b = button(icon, title, () => setTool(tool === state.tool && tool !== null ? null : tool));
     b.dataset.tool = tool ?? "";
@@ -393,6 +420,7 @@ function buildToolbar() {
   });
   separator();
   button("undo", "Undo (Ctrl+Z)", undo);
+  button("long", "Long screenshot: scroll this area and stitch it", () => startLong(false));
   button("copy", "Copy (Ctrl+C or Enter)", () => finish("copy"));
   button("save", "Save (Ctrl+S)", () => finish("save"));
   button("close", "Close (Esc)", closeAll);
@@ -401,7 +429,7 @@ function buildToolbar() {
 }
 
 function refreshToolbar() {
-  if (state.record) { updateCursor(); return; }
+  if (state.record || state.long) { updateCursor(); return; }
   toolButtons.forEach((b) => b.classList.toggle("active", (b.dataset.tool || null) === state.tool));
   swatches.forEach((s, i) => s.classList.toggle("active", i === state.colorIndex));
   updateCursor();
@@ -689,6 +717,7 @@ canvas.addEventListener("pointerup", () => {
       const s = state.sel;
       if (s && s.w >= 4 && s.h >= 4) positionToolbar();
       else if (state.record) { state.sel = null; startRecording(true); }
+      else if (state.long) { state.sel = null; startLong(true); }
       else { state.sel = null; hideToolbar(); }
       break;
     }
@@ -728,7 +757,7 @@ canvas.addEventListener("pointerup", () => {
 });
 
 canvas.addEventListener("dblclick", (e) => {
-  if (state.record) return;
+  if (state.record || state.long) return;
   const p = pointOf(e);
   if (!state.sel || !contains(state.sel, p)) return;
   const i = hitIndex(p);
@@ -739,7 +768,7 @@ canvas.addEventListener("dblclick", (e) => {
 // otherwise change the size for the next annotation. Alt + scroll scales the whole shape.
 canvas.addEventListener("wheel", (e) => {
   e.preventDefault();
-  if (state.record) return;
+  if (state.record || state.long) return;
   state.wheelAcc += -e.deltaY;
   const threshold = e.deltaMode === 0 ? 40 : 1;
   if (Math.abs(state.wheelAcc) < threshold) return;
@@ -776,6 +805,11 @@ window.addEventListener("keydown", (e) => {
   if (state.record) {
     if (e.key === "Escape") closeAll();
     else if (e.key === "Enter" || e.key === " ") { e.preventDefault(); startRecording(!state.sel); }
+    return;
+  }
+  if (state.long) {
+    if (e.key === "Escape") closeAll();
+    else if (e.key === "Enter" || e.key === " ") { e.preventDefault(); startLong(!state.sel); }
     return;
   }
   const mod = e.ctrlKey || e.metaKey;
@@ -978,6 +1012,7 @@ async function start() {
   try {
     const m = await invoke("get_mode");
     state.record = m.mode === "record";
+    state.long = m.mode === "long";
     state.sound = m.sound;
     state.mic = m.mic;
   } catch (_) { /* older backend: screenshot mode */ }

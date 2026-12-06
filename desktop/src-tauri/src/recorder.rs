@@ -660,6 +660,58 @@ fn open_helpers(app: &AppHandle, area: &Area) {
     }
 }
 
+/// Border and control bar for a long screenshot. Both stay outside the captured area
+/// (or are excluded from capture on Windows).
+pub(crate) fn open_long_helpers(app: &AppHandle, area: &Area) {
+    let m = area.monitor;
+    if !transparency_works(app) {
+        return; // Esc finishes; the end of the page finishes by itself
+    }
+    let margin = (8.0 * m.scale).round() as i32;
+    if let Some(w) = helper_window(
+        app,
+        "long-border",
+        "border.html#long",
+        m.scale,
+        m.x + area.x - margin,
+        m.y + area.y - margin,
+        area.w + 2 * margin as u32,
+        area.h + 2 * margin as u32,
+    ) {
+        let _ = w.set_ignore_cursor_events(true);
+        exclude_from_capture(&w);
+    }
+    let bw = (470.0 * m.scale).round() as u32;
+    let bh = (48.0 * m.scale).round() as u32;
+    let center_x = m.x + area.x + area.w as i32 / 2 - bw as i32 / 2;
+    let below = m.y + area.y + area.h as i32 + margin * 2;
+    let above = m.y + area.y - margin * 2 - bh as i32;
+    let pos = if below + bh as i32 <= m.y + m.h as i32 {
+        Some((center_x, below))
+    } else if above >= m.y {
+        Some((center_x, above))
+    } else if cfg!(windows) {
+        // Excluded from capture, so it can sit inside the area.
+        Some((center_x, m.y + m.h as i32 - bh as i32 - (90.0 * m.scale) as i32))
+    } else {
+        None // the area fills the screen height: Esc finishes
+    };
+    if let Some((x, y)) = pos {
+        let x = x.clamp(m.x, m.x + m.w as i32 - bw as i32);
+        if let Some(w) = helper_window(app, "long-bar", "longbar.html", m.scale, x, y, bw, bh) {
+            exclude_from_capture(&w);
+        }
+    }
+}
+
+pub(crate) fn close_long_helpers(app: &AppHandle) {
+    for label in ["long-border", "long-bar"] {
+        if let Some(w) = app.get_webview_window(label) {
+            let _ = w.close();
+        }
+    }
+}
+
 fn close_helpers(app: &AppHandle) {
     for label in ["rec-border", "rec-fx", "rec-bar"] {
         if let Some(w) = app.get_webview_window(label) {
@@ -845,11 +897,13 @@ pub fn start_input_listener(app: &AppHandle) {
     if std::env::var("XDG_SESSION_TYPE").map(|v| v == "wayland").unwrap_or(false) {
         return; // global input isn't available on Wayland
     }
-    std::thread::spawn(|| {
+    let app = app.clone();
+    std::thread::spawn(move || {
         let mut mouse = (0.0f64, 0.0f64);
         let mut mods = Mods::default();
         let _ = rdev::listen(move |event| {
             use rdev::EventType::*;
+            crate::longshot::on_event(&app, &event.event_type);
             match event.event_type {
                 MouseMove { x, y } => mouse = (x, y),
                 KeyPress(k) => {
@@ -967,7 +1021,7 @@ fn on_key(k: rdev::Key, mods: &Mods) {
         return;
     }
     // Don't show LocalShot's own hotkeys (Ctrl+Shift+2, Ctrl+Shift+Alt+2 / P).
-    if mods.ctrl && mods.shift && !mods.meta && (matches!(k, rdev::Key::Num2) || (mods.alt && matches!(k, rdev::Key::KeyP))) {
+    if mods.ctrl && mods.shift && !mods.meta && (matches!(k, rdev::Key::Num2) || (mods.alt && matches!(k, rdev::Key::KeyP | rdev::Key::KeyL))) {
         return;
     }
     let (label, special) = key_name(k);

@@ -5,7 +5,8 @@
   "windows": [
     "overlay-*",
     "rec-*",
-    "editor-*"
+    "editor-*",
+    "long-*"
   ],
   "permissions": [
     "core:default",

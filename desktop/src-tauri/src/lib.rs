@@ -4,11 +4,15 @@
 //! window per monitor (the web UI in `src/`):
 //! - screenshot mode: select an area, annotate, then copy or save (PNG comes back here);
 //! - record mode: select an area (or click for full screen), then record it to .mp4
-//!   (see `recorder.rs`).
+//!   (see `recorder.rs`);
+//! - long mode: select an area, then scroll and stitch it into one tall image
+//!   (see `longshot.rs`).
 //! Nothing ever leaves the computer.
 
 mod editor;
+mod longshot;
 mod recorder;
+mod stitch;
 
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -37,6 +41,7 @@ struct Capture {
 enum Mode {
     Screenshot,
     Record,
+    Long,
 }
 
 struct AppState {
@@ -60,12 +65,16 @@ impl Default for AppState {
 const SCREENSHOT_HOTKEY: &str = "Ctrl+Shift+2";
 const RECORD_HOTKEY: &str = "Ctrl+Shift+Alt+2";
 const PAUSE_HOTKEY: &str = "Ctrl+Shift+Alt+P";
+const LONG_HOTKEY: &str = "Ctrl+Shift+Alt+L";
 
 fn screenshot_shortcut() -> Shortcut {
     Shortcut::new(Some(Modifiers::CONTROL | Modifiers::SHIFT), Code::Digit2)
 }
 fn record_shortcut() -> Shortcut {
     Shortcut::new(Some(Modifiers::CONTROL | Modifiers::SHIFT | Modifiers::ALT), Code::Digit2)
+}
+fn long_shortcut() -> Shortcut {
+    Shortcut::new(Some(Modifiers::CONTROL | Modifiers::SHIFT | Modifiers::ALT), Code::KeyL)
 }
 fn pause_shortcut() -> Shortcut {
     Shortcut::new(Some(Modifiers::CONTROL | Modifiers::SHIFT | Modifiers::ALT), Code::KeyP)
@@ -89,7 +98,7 @@ pub(crate) fn show_error(app: &AppHandle, title: &str, text: &str) {
 
 // MARK: - Capture
 
-fn encode_png(img: &image::RgbaImage) -> Result<Vec<u8>, String> {
+pub(crate) fn encode_png(img: &image::RgbaImage) -> Result<Vec<u8>, String> {
     let mut out = Vec::new();
     // Fast compression: this PNG only travels to the overlay window.
     PngEncoder::new_with_quality(&mut out, CompressionType::Fast, FilterType::NoFilter)
@@ -122,6 +131,16 @@ fn capture_all() -> Result<Vec<Capture>, String> {
 }
 
 fn begin(app: &AppHandle, mode: Mode) {
+    if longshot::is_active() {
+        longshot::finish(); // any capture hotkey finishes a running long screenshot
+        return;
+    }
+    if mode == Mode::Long {
+        if let Err(e) = longshot::preflight() {
+            show_error(app, "Can't take a long screenshot", &e);
+            return;
+        }
+    }
     if mode == Mode::Record {
         if recorder::is_recording(app) {
             recorder::stop(app); // the record hotkey also stops a running recording
@@ -206,7 +225,11 @@ fn get_capture(index: usize, state: State<'_, AppState>) -> Result<Response, Str
 #[tauri::command]
 fn get_mode(app: AppHandle, state: State<'_, AppState>) -> serde_json::Value {
     let s = recorder::load_settings(&app);
-    let mode = if *state.mode.lock().unwrap() == Mode::Record { "record" } else { "screenshot" };
+    let mode = match *state.mode.lock().unwrap() {
+        Mode::Record => "record",
+        Mode::Long => "long",
+        Mode::Screenshot => "screenshot",
+    };
     serde_json::json!({ "mode": mode, "sound": s.sound, "mic": s.mic })
 }
 
@@ -242,6 +265,109 @@ async fn start_recording(app: AppHandle, index: usize, x: i32, y: i32, w: u32, h
         show_error(&app, "Couldn't start recording", &e);
         e
     })
+}
+
+/// Start a long screenshot of an area of overlay `index`'s monitor (physical pixels).
+#[tauri::command]
+async fn start_long(app: AppHandle, index: usize, x: i32, y: i32, w: u32, h: u32, full: bool) -> Result<(), String> {
+    let monitor = {
+        let state = app.state::<AppState>();
+        let caps = state.captures.lock().unwrap();
+        caps.get(index).map(|c| c.monitor).ok_or("No capture for this screen")?
+    };
+    close_all_overlays(&app);
+    let area = if full {
+        Area { monitor, x: 0, y: 0, w: monitor.w, h: monitor.h, full: true }
+    } else {
+        Area { monitor, x, y, w, h, full: false }
+    };
+    longshot::start(&app, area).map_err(|e| {
+        show_error(&app, "Long screenshot", &e);
+        e
+    })
+}
+
+#[tauri::command]
+fn long_finish() {
+    longshot::finish();
+}
+
+#[tauri::command]
+fn long_cancel() {
+    longshot::cancel();
+}
+
+/// The stitched PNG for long screenshot `id`.
+#[tauri::command]
+fn get_long_image(id: u32, state: State<'_, longshot::LongState>) -> Result<Response, String> {
+    let images = state.images.lock().unwrap();
+    let img = images.get(&id).ok_or("This long screenshot is gone")?;
+    Ok(Response::new(img.png.clone()))
+}
+
+fn header_u32(request: &Request<'_>, name: &str) -> Result<u32, String> {
+    request
+        .headers()
+        .get(name)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.parse().ok())
+        .ok_or_else(|| format!("Missing {name}"))
+}
+
+/// One horizontal band of the annotated long screenshot (PNG), starting at row `x-y`.
+#[tauri::command]
+fn long_tile(request: Request<'_>, state: State<'_, longshot::LongState>) -> Result<(), String> {
+    let id = header_u32(&request, "x-id")?;
+    let y = header_u32(&request, "x-y")?;
+    let bytes = raw_body(&request)?;
+    let mut images = state.images.lock().unwrap();
+    let img = images.get_mut(&id).ok_or("This long screenshot is gone")?;
+    if y == 0 {
+        img.tiles.clear();
+    }
+    img.tiles.push((y, bytes));
+    Ok(())
+}
+
+/// Put the tiles sent with `long_tile` together, then copy or save the result.
+#[tauri::command]
+async fn long_output(app: AppHandle, id: u32, action: String) -> Result<Option<String>, String> {
+    let (w, h, tiles, original) = {
+        let state = app.state::<longshot::LongState>();
+        let mut images = state.images.lock().unwrap();
+        let img = images.get_mut(&id).ok_or("This long screenshot is gone")?;
+        (img.w, img.h, std::mem::take(&mut img.tiles), img.png.clone())
+    };
+    let handle = app.clone();
+    let rgba = tauri::async_runtime::spawn_blocking(move || -> Result<image::RgbaImage, String> {
+        if tiles.is_empty() {
+            return Ok(image::load_from_memory(&original).map_err(|e| e.to_string())?.to_rgba8());
+        }
+        let mut out = image::RgbaImage::new(w, h);
+        for (y, png) in tiles {
+            let tile = image::load_from_memory_with_format(&png, image::ImageFormat::Png).map_err(|e| e.to_string())?.to_rgba8();
+            image::imageops::replace(&mut out, &tile, 0, y as i64);
+        }
+        Ok(out)
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+
+    if action == "copy" {
+        let (w, h) = rgba.dimensions();
+        return handle
+            .clipboard()
+            .write_image(&Image::new_owned(rgba.into_raw(), w, h))
+            .map(|_| None)
+            .map_err(|e| format!("Couldn't copy to the clipboard: {e}"));
+    }
+    let Some(path) = pick_save_path(&handle, action == "quick") else { return Ok(None) };
+    tauri::async_runtime::spawn_blocking(move || {
+        rgba.save_with_format(&path, image::ImageFormat::Png).map_err(|e| format!("Couldn't save: {e}"))?;
+        Ok(Some(path.display().to_string()))
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -282,7 +408,13 @@ async fn save_image(app: AppHandle, request: Request<'_>) -> Result<Option<Strin
     let bytes = raw_body(&request)?;
     let quick = request.headers().get("x-quick-save").is_some();
     close_all_overlays(&app);
+    let Some(path) = pick_save_path(&app, quick) else { return Ok(None) };
+    std::fs::write(&path, bytes).map_err(|e| format!("Couldn't save: {e}"))?;
+    Ok(Some(path.display().to_string()))
+}
 
+/// Where to save a screenshot: asks, unless `quick`. Blocks, so not on the main thread.
+fn pick_save_path(app: &AppHandle, quick: bool) -> Option<PathBuf> {
     let dir = screenshot_dir();
     let _ = std::fs::create_dir_all(&dir);
     let path = if quick {
@@ -297,12 +429,11 @@ async fn save_image(app: AppHandle, request: Request<'_>) -> Result<Option<Strin
             .blocking_save_file()
             .and_then(|p| p.into_path().ok())
     };
-    let Some(mut path) = path else { return Ok(None) };
+    let mut path = path?;
     if path.extension().is_none() {
         path.set_extension("png");
     }
-    std::fs::write(&path, bytes).map_err(|e| format!("Couldn't save: {e}"))?;
-    Ok(Some(path.display().to_string()))
+    Some(path)
 }
 
 // MARK: - Recording callbacks (from recorder.rs)
@@ -397,9 +528,11 @@ fn build_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
     } else {
         *state.stop_item.lock().unwrap() = None;
         let take = MenuItem::with_id(app, "take", format!("Take Screenshot    {SCREENSHOT_HOTKEY}"), true, None::<&str>)?;
+        let long = MenuItem::with_id(app, "long", format!("Long Screenshot    {LONG_HOTKEY}"), true, None::<&str>)?;
         let record_label = if saving { "Saving recording…".to_string() } else { format!("Record Screen    {RECORD_HOTKEY}") };
         let record = MenuItem::with_id(app, "record", record_label, !saving, None::<&str>)?;
         menu.append(&take)?;
+        menu.append(&long)?;
         menu.append(&record)?;
 
         let s = recorder::load_settings(app);
@@ -449,6 +582,7 @@ fn on_menu(app: &AppHandle, id: &str) {
     let mut s = recorder::load_settings(app);
     match id {
         "take" => after_menu_closes(app, Mode::Screenshot),
+        "long" => after_menu_closes(app, Mode::Long),
         "record" => after_menu_closes(app, Mode::Record),
         "stop" => recorder::stop(app),
         "pause" => {
@@ -503,6 +637,7 @@ pub fn run() {
     let app = tauri::Builder::default()
         .manage(AppState::default())
         .manage(RecState::default())
+        .manage(longshot::LongState::default())
         .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
@@ -514,6 +649,8 @@ pub fn run() {
                     }
                     if *shortcut == record_shortcut() {
                         begin(app, Mode::Record);
+                    } else if *shortcut == long_shortcut() {
+                        begin(app, Mode::Long);
                     } else if *shortcut == pause_shortcut() {
                         let app = app.clone();
                         std::thread::spawn(move || recorder::toggle_pause(&app));
@@ -531,6 +668,12 @@ pub fn run() {
             copy_image,
             save_image,
             start_recording,
+            start_long,
+            long_finish,
+            long_cancel,
+            get_long_image,
+            long_tile,
+            long_output,
             toggle_pause,
             stop_recording,
             export_video,
@@ -543,6 +686,7 @@ pub fn run() {
                 (screenshot_shortcut(), SCREENSHOT_HOTKEY),
                 (record_shortcut(), RECORD_HOTKEY),
                 (pause_shortcut(), PAUSE_HOTKEY),
+                (long_shortcut(), LONG_HOTKEY),
             ] {
                 if let Err(e) = shortcuts.register(shortcut) {
                     eprintln!("Couldn't register {label}: {e}");

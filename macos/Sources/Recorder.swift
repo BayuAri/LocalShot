@@ -95,6 +95,11 @@ enum RecordingError: LocalizedError {
 
 typealias RecordTarget = (screen: NSScreen, rect: NSRect?)
 
+/// What an area is being chosen for: a screen recording or a long (scrolling) screenshot.
+enum SelectionPurpose {
+    case record, long
+}
+
 // MARK: - Area selection
 
 @MainActor
@@ -104,7 +109,7 @@ final class RecordSelection {
     private let completion: (RecordTarget?) -> Void
     private var ended = false
 
-    init(completion: @escaping (RecordTarget?) -> Void) {
+    init(purpose: SelectionPurpose = .record, completion: @escaping (RecordTarget?) -> Void) {
         self.completion = completion
         for screen in NSScreen.screens {
             let w = OverlayWindow(contentRect: screen.frame, styleMask: .borderless,
@@ -116,7 +121,7 @@ final class RecordSelection {
             w.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
             w.isReleasedWhenClosed = false
             let v = RecordSelectView(frame: NSRect(origin: .zero, size: screen.frame.size),
-                                     screen: screen, session: self)
+                                     screen: screen, purpose: purpose, session: self)
             w.contentView = v
             w.setFrame(screen.frame, display: false)
             windows.append(w)
@@ -148,6 +153,8 @@ final class RecordSelection {
 @MainActor
 final class RecordSelectView: NSView {
     private let screen: NSScreen
+    private let purpose: SelectionPurpose
+    private var accent: NSColor { purpose == .long ? .systemBlue : .systemRed }
     private weak var session: RecordSelection?
     private enum Drag {
         case none
@@ -162,8 +169,9 @@ final class RecordSelectView: NSView {
     private var soundButton: NSButton!
     private var micButton: NSButton!
 
-    init(frame: NSRect, screen: NSScreen, session: RecordSelection) {
+    init(frame: NSRect, screen: NSScreen, purpose: SelectionPurpose, session: RecordSelection) {
         self.screen = screen
+        self.purpose = purpose
         self.session = session
         super.init(frame: frame)
         buildBar()
@@ -194,7 +202,9 @@ final class RecordSelectView: NSView {
         dim.fill()
 
         guard let s = selection else {
-            let text = "Drag to choose an area   ·   Click to record the full screen   ·   Esc to cancel"
+            let text = purpose == .long
+                ? "Drag over the part that scrolls   ·   Click for the full screen   ·   Esc to cancel"
+                : "Drag to choose an area   ·   Click to record the full screen   ·   Esc to cancel"
             let size = pillSize(text)
             drawPill(text, at: CGPoint(x: (bounds.width - size.width) / 2, y: bounds.height * 0.08))
             return
@@ -206,7 +216,7 @@ final class RecordSelectView: NSView {
         let border = NSBezierPath(rect: s.insetBy(dx: -1, dy: -1))
         border.lineWidth = 2
         border.setLineDash([6, 4], count: 2, phase: 0)
-        NSColor.systemRed.setStroke()
+        accent.setStroke()
         border.stroke()
 
         var showHandles = !bar.isHidden
@@ -267,13 +277,19 @@ final class RecordSelectView: NSView {
     }
 
     private func buildBar() {
-        let record = makeButton("record.circle", title: "Record", tip: "Start recording (Return)",
-                                action: #selector(startTapped))
-        record.layer?.backgroundColor = NSColor.systemRed.cgColor
-        let full = makeButton("display", tip: "Record the full screen", action: #selector(fullTapped))
+        let long = purpose == .long
+        let record = long
+            ? makeButton("arrow.down.doc", title: "Capture", tip: "Scroll and capture this area (Return)",
+                         action: #selector(startTapped))
+            : makeButton("record.circle", title: "Record", tip: "Start recording (Return)",
+                         action: #selector(startTapped))
+        record.layer?.backgroundColor = accent.cgColor
+        let full = makeButton("display", tip: long ? "Capture the full screen" : "Record the full screen",
+                              action: #selector(fullTapped))
         soundButton = makeButton("speaker.wave.2.fill", tip: "Record computer sound", action: #selector(toggleSound))
         micButton = makeButton("mic.fill", tip: "Record microphone", action: #selector(toggleMic))
-        micButton.isHidden = !microphoneSupported
+        micButton.isHidden = !microphoneSupported || long
+        soundButton.isHidden = long
         let close = makeButton("xmark", tip: "Cancel (Esc)", action: #selector(closeTapped))
 
         let stack = NSStackView(views: [record, full, soundButton, micButton, close])
@@ -479,6 +495,7 @@ func makeClickThroughWindow(frame: NSRect, view: NSView) -> NSWindow {
 final class OutlineView: NSView {
     /// Orange and dashed while the recording is paused.
     var paused = false { didSet { needsDisplay = true } }
+    var color = NSColor.systemRed
 
     override func draw(_ dirtyRect: NSRect) {
         let r = bounds.insetBy(dx: 3, dy: 3)
@@ -489,7 +506,7 @@ final class OutlineView: NSView {
         let line = NSBezierPath(rect: r)
         line.lineWidth = 3
         if paused { line.setLineDash([10, 6], count: 2, phase: 0) }
-        (paused ? NSColor.systemOrange : NSColor.systemRed).setStroke()
+        (paused ? NSColor.systemOrange : color).setStroke()
         line.stroke()
     }
 }

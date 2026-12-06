@@ -1,0 +1,38 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>LocalShot long screenshot</title>
+<style>
+  html, body { margin: 0; height: 100%; background: transparent; overflow: hidden;
+    font-family: system-ui, -apple-system, "Segoe UI", Ubuntu, "Noto Sans", sans-serif; user-select: none; }
+  #bar { position: fixed; top: 4px; left: 4px; right: 4px; height: 40px; display: flex; align-items: center; gap: 8px; padding: 0 6px 0 14px;
+    border-radius: 12px; background: rgba(28,28,30,.94); color: #fff; box-shadow: 0 3px 12px rgba(0,0,0,.4); }
+  #dot { width: 10px; height: 10px; border-radius: 50%; background: #0a84ff; animation: pulse 1.2s infinite; flex: none; }
+  @keyframes pulse { 50% { opacity: .35; } }
+  #size { font-variant-numeric: tabular-nums; font-size: 13px; font-weight: 600; min-width: 62px; }
+  #state { font-size: 12px; color: #aaa; flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  button { height: 30px; border: 0; border-radius: 8px; background: rgba(255,255,255,.1);
+    color: #fff; cursor: pointer; padding: 0 12px; font: 600 12px inherit; font-family: inherit; }
+  button:hover { background: rgba(255,255,255,.2); }
+  #done { background: #0a84ff; }
+  #done:hover { background: #3399ff; }
+</style></head>
+<body>
+<div id="bar" data-tauri-drag-region>
+  <div id="dot" data-tauri-drag-region></div>
+  <div id="size" data-tauri-drag-region>0 px</div>
+  <div id="state" data-tauri-drag-region>Auto-scrolling · move the mouse to take over</div>
+  <button id="cancel" title="Throw it away">Cancel</button>
+  <button id="done" title="Finish (Esc)">Done</button>
+</div>
+<script>
+  const { invoke } = window.__TAURI__.core;
+  const { listen } = window.__TAURI__.event;
+  document.getElementById("done").onclick = () => invoke("long_finish");
+  document.getElementById("cancel").onclick = () => invoke("long_cancel");
+  listen("long-progress", (e) => {
+    document.getElementById("size").textContent = `${Number(e.payload).toLocaleString()} px`;
+  });
+  listen("long-manual", () => {
+    document.getElementById("state").textContent = "Your turn: scroll, then Done";
+  });
+</script>
+</body></html>

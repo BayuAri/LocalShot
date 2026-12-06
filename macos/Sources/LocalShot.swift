@@ -316,6 +316,7 @@ enum CaptureResult {
     case cancel
     case copy(CGImage)
     case save(CGImage)
+    case long(RecordTarget)
 }
 
 final class OverlayWindow: NSWindow {
@@ -946,6 +947,8 @@ final class OverlayView: NSView, NSTextFieldDelegate {
         }
         items.append(separator())
         items.append(iconButton("arrow.uturn.backward", fallback: "Undo", tip: "Undo (⌘Z)", action: #selector(undoTapped)))
+        items.append(iconButton("arrow.down.doc", fallback: "Long", tip: "Long screenshot: scroll this area and stitch it",
+                                action: #selector(longTapped)))
         items.append(iconButton("doc.on.doc", fallback: "Copy", tip: "Copy (⌘C or Return)", action: #selector(copyTapped)))
         items.append(iconButton("square.and.arrow.down", fallback: "Save", tip: "Save (⌘S)", action: #selector(saveTapped)))
         items.append(iconButton("xmark", fallback: "✕", tip: "Close (Esc)", action: #selector(closeTapped)))
@@ -1051,6 +1054,13 @@ final class OverlayView: NSView, NSTextFieldDelegate {
     @objc private func copyTapped() { finish(copy: true) }
     @objc private func saveTapped() { finish(copy: false) }
     @objc private func closeTapped() { session?.end(.cancel) }
+    @objc private func longTapped() {
+        guard let s = selection, s.width >= 20, s.height >= 20, let screen = window?.screen else {
+            NSSound.beep()
+            return
+        }
+        session?.end(.long((screen: screen, rect: s.integral)))
+    }
 
     // MARK: Mouse
 
@@ -1564,6 +1574,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var statusItem: NSStatusItem!
     private let hotKey = HotKey()
     private let recording = RecordingController()
+    private let longShot = LongShotController()
+    private var longEditors: [LongShotEditor] = []
     private var editors: [VideoEditor] = []
     private var session: CaptureSession?
     private var capturing = false
@@ -1599,6 +1611,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         hotKey.register(id: 1, hotkeyOptions[Settings.hotkeyIndex])
         hotKey.register(id: 2, recordHotkeyOptions[Settings.recordHotkeyIndex])
         hotKey.register(id: 3, pauseHotkey)
+        hotKey.register(id: 4, longHotkey)
+
+        longShot.showAlert = { [weak self] title, text in self?.alert(title, text) }
+        longShot.showPermissionAlert = { [weak self] in self?.showPermissionAlert() }
+        longShot.onFinished = { [weak self] image, scale in self?.openLongEditor(image, scale: scale) }
 
         if !CGPreflightScreenCaptureAccess() {
             CGRequestScreenCaptureAccess()
@@ -1617,6 +1634,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         captureItem = item("Take Screenshot", #selector(captureFromMenu))
         menu.addItem(captureItem)
+        menu.addItem(item("Long Screenshot    \(longHotkey.title)", #selector(longFromMenu)))
         for it in recording.makeMenuItems() { menu.addItem(it) }
         menu.addItem(item("Edit Video…", #selector(chooseVideoToEdit)))
         menu.addItem(.separator())
@@ -1690,8 +1708,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     func hotKeyPressed(_ id: UInt32) {
+        if longShot.isRunning {
+            longShot.finish()        // any LocalShot hotkey finishes a running long screenshot
+            return
+        }
         switch id {
         case 1: startCapture()
+        case 4: if session == nil, !capturing, !recording.isBusy { longShot.begin() }
         case 2: if session == nil, !capturing { recording.toggle() }
         case 3: recording.togglePause()
         default: break
@@ -1738,10 +1761,32 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             copyToClipboard(image)
         case .save(let image):
             save(image)
+        case .long(let target):
+            longShot.start(target)
         }
     }
 
-    private func copyToClipboard(_ image: CGImage) {
+    // MARK: Long screenshots
+
+    @objc private func longFromMenu() {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in
+            guard let self, self.session == nil, !self.capturing, !self.recording.isBusy else { return }
+            self.longShot.begin()
+        }
+    }
+
+    func openLongEditor(_ image: CGImage, scale: CGFloat) {
+        let editor = LongShotEditor(image: image, scale: scale)
+        editor.onClose = { [weak self] closed in
+            self?.longEditors.removeAll { $0 === closed }
+        }
+        editor.onCopy = { [weak self] img in self?.copyToClipboard(img) }
+        editor.onSave = { [weak self] img in self?.save(img) }
+        longEditors.append(editor)
+        editor.show()
+    }
+
+    func copyToClipboard(_ image: CGImage) {
         let rep = NSBitmapImageRep(cgImage: image)
         let pb = NSPasteboard.general
         pb.declareTypes([.png, .tiff], owner: nil)
@@ -1756,7 +1801,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         return "Screenshot \(f.string(from: Date())).png"
     }
 
-    private func save(_ image: CGImage) {
+    func save(_ image: CGImage) {
         let dir = Settings.saveDirectory
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
 
@@ -1838,6 +1883,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         appMenu.addItem(item("About LocalShot", #selector(showAbout)))
         appMenu.addItem(.separator())
         appMenu.addItem(item("Take Screenshot", #selector(captureFromMenu)))
+        appMenu.addItem(item("Long Screenshot", #selector(longFromMenu)))
         let rec = NSMenuItem(title: "Record Screen / Stop Recording",
                              action: #selector(RecordingController.toggle), keyEquivalent: "")
         rec.target = recording

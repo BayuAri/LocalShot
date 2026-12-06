@@ -6,11 +6,13 @@
      just outside it (2–5px) so it never appears in the video. */
   #line { position: fixed; inset: 2px; border: 3px solid #ff3b30; box-shadow: 0 0 0 1px rgba(0,0,0,.35); }
   body.inside #line { inset: 0; border-width: 4px; }
+  body.long #line { border-color: #0a84ff; }
   body.paused #line { border-style: dashed; border-color: #ff9f0a; }
 </style></head>
 <body><div id="line"></div>
 <script>
   if (location.hash === "#inside") document.body.classList.add("inside");
+  if (location.hash === "#long") document.body.classList.add("long");
   window.__TAURI__.event.listen("rec-state", (e) => document.body.classList.toggle("paused", !!e.payload.paused));
 </script>
 </body></html>

@@ -11,6 +11,7 @@ The native macOS app (Swift, AppKit, ScreenCaptureKit, AVFoundation): screenshot
 | `Sources/LocalShot.swift` | Menu bar/Dock app, hotkeys, screenshot overlay, annotation tools, smart guides and rulers, copy/save |
 | `Sources/Recorder.swift` | Screen recording: area selection, countdown, border, pause/resume, sound and microphone, click and keystroke overlays, MP4 writer |
 | `Sources/Editor.swift` | Video editor: trim, timed annotations with fade, spotlight, blur, MP4 export |
+| `Sources/LongShot.swift` | Long screenshots: auto-scroll with pixel scroll events, take-over detection, stitching, and the result window with annotations |
 | `Resources/` | `Info.plist`, entitlements (microphone), app icon |
 | `build.sh` | Builds a universal (Apple Silicon + Intel) `LocalShot.app` and `LocalShot.dmg` |
 

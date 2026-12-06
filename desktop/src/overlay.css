@@ -91,4 +91,6 @@ html, body {
   font: 600 13px system-ui, -apple-system, "Segoe UI", Ubuntu, "Noto Sans", sans-serif;
 }
 #toolbar button.record:hover { background: #ff5a50; }
+#toolbar button.record.long { background: #0a84ff; }
+#toolbar button.record.long:hover { background: #3399ff; }
 #toolbar button.off { color: rgba(255, 255, 255, 0.45); }

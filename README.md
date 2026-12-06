@@ -11,6 +11,7 @@ So I built **LocalShot**: one tool for all the evidence a tester needs, which ke
 | | macOS | Windows | Linux |
 |---|:-:|:-:|:-:|
 | Annotated screenshots with pixel measurements | ✅ | ✅ | ✅ |
+| Long (scrolling) screenshots of whole pages | ✅ | ✅ | ✅ X11 |
 | Screen recording to MP4 (pause, sound, clicks, keystrokes) | ✅ | ✅ | ✅ X11 |
 | Video editor (trim, timed annotations, blur, spotlight) | ✅ | ✅ | ✅ |
 
@@ -21,6 +22,7 @@ So I built **LocalShot**: one tool for all the evidence a tester needs, which ke
 | QA task | How LocalShot handles it |
 |---|---|
 | **Filing a bug with a screenshot** | Hotkey → select the area → arrow at the defect, box around it, a label like *Expected: 3 items · Actual: 2* → **copy** → paste straight into Jira, Linear, Azure DevOps or a GitHub issue |
+| **A whole page as evidence** | A **long screenshot** scrolls the page for you and stitches it into one tall image: a full form with its validation errors, a long settings page, a table of test results, a chat thread. Sticky headers appear once, not on every screen |
 | **Visual / layout bugs** | Smart guides show **pixel sizes and distances** while you draw, so the report can say "the button is 12 px off-centre" or "padding is 16 px instead of 24 px", with the measurement visible in the screenshot |
 | **Steps-to-reproduce videos** | Record just the app's area. **Clicks show as rings and shortcuts as on-screen keys**, so developers see exactly what was clicked and pressed, with no narration needed |
 | **Long or flaky reproductions** | **Pause** while you reset test data, wait for a deploy or retry a step. The paused time is cut out, so the video only shows the steps that matter |
@@ -49,6 +51,7 @@ LocalShot started as my own daily tool. The goal is a **one-stop toolkit for QA 
 - [How I use it in QA work](#how-i-use-it-in-qa-work)
 - [Download and install](#download-and-install)
 - [Screenshots](#screenshots)
+- [Long screenshots](#long-screenshots)
 - [Smart guides](#smart-guides)
 - [Screen recording](#screen-recording)
 - [Video editor](#video-editor)
@@ -110,6 +113,25 @@ LocalShot sits in the **tray**. GNOME needs the *AppIndicator and KStatusNotifie
 | Save | **⌘S** (PNG or JPG) | **Ctrl+S** (asks where). **Ctrl+Shift+S** saves straight to the screenshots folder |
 | Cancel | **Esc** or right-click | Same |
 
+## Long screenshots
+
+Captures more than fits on the screen: LocalShot scrolls the area for you and stitches it into one tall image.
+
+| Action | macOS | Windows & Linux |
+|---|---|---|
+| Start | **⌥⇧⌘L**, or menu bar → Long Screenshot. Or take a normal screenshot and press the **long-page** button on its toolbar | **Ctrl+Shift+Alt+L**, or tray → Long Screenshot. Or the **long-page** button on the screenshot toolbar |
+| Choose the area | Drag over the part that scrolls (the page, not the browser's address bar), then **Capture** or **Return**. A click without dragging takes the whole screen | Same (**Enter**) |
+| Scrolling | LocalShot puts the mouse in the middle of the area and scrolls until the end of the page. The size so far is shown on the bar under the area | Same |
+| Take over | Move the mouse, scroll or press a key and scrolling is yours: scroll at your own pace (up and back down is fine) and LocalShot keeps adding what's new | Same |
+| Finish | **Done** or **Esc**. It also stops by itself at the end of the page | Same (or press the hotkey again) |
+| Cancel | **Cancel** on the bar | Same |
+| Then | The result opens in its own window: scroll through it, annotate it (arrow, line, box, pen, marker, text, **spotlight**, **blur**), then **Copy** (⌘C) or **Save** (⌘S) | Same, with **Ctrl+C** / **Ctrl+S** (**Ctrl+Shift+S** saves straight to the screenshots folder) |
+
+- **Sticky headers and footers** (top bars, cookie banners, bottom navigation) are detected and appear once, at the top and bottom.
+- The longest image is about 30,000 pixels; the capture stops there.
+- **macOS:** scrolling for you needs **Accessibility** permission (System Settings → Privacy & Security → Accessibility → LocalShot). Without it LocalShot asks once and lets you scroll yourself.
+- **Linux:** needs an X11 session, like recording. Animated content (videos, spinners) in the area can make the stitching stop early; take over and scroll yourself if that happens.
+
 ## Smart guides
 
 Drawing and moving work like Miro or Figma:
@@ -144,7 +166,7 @@ While recording:
 | | Saved to | Then |
 |---|---|---|
 | macOS | `~/Pictures/LocalShot` | Copied to the clipboard (⌘V pastes the file into Finder, Slack or Mail) and opened in the **video editor** |
-| Windows | `Videos\LocalShot` | Shown in File Explorer |
+| Windows | `Videos\LocalShot` | Opened in the **video editor** (or shown in File Explorer) |
 | Linux | `~/Videos/LocalShot` | Opened in the **video editor** (or shown in the file manager) |
 
 **Recording Options** (menu bar on macOS, tray on Windows/Linux): Record Computer Sound, Record Microphone, Highlight Clicks, Show Keystrokes, Show All Typing, 3-2-1 Countdown, and 30 or 60 fps. Also Open Editor After Recording, and on macOS Show in Finder When Done and the recording hotkey.
@@ -193,6 +215,7 @@ The original video is never changed.
 - **Screenshots** work on X11 and Wayland. On Wayland the desktop may ask for permission.
 - **Recording currently needs an X11 session.** On Wayland, pick the "Xorg"/"X11" session on the login screen. Click and keystroke effects also need X11.
 - **Global hotkeys on Wayland** may have to be set in your desktop's keyboard settings instead (point them at `localshot`).
+- **Long screenshots** need an X11 session too.
 - **Full-screen recordings** have no on-screen control bar (it would be in the video); use the tray or **Ctrl+Shift+Alt+2**. Without a compositor (some bare window managers) the border and effects are skipped.
 
 ---
@@ -208,14 +231,15 @@ python/     The first prototype (Python/Tkinter), kept for reference
   desktop.yml   builds Windows and Linux when desktop/ changes
 ```
 
-- **macOS** (`macos/`): `Sources/LocalShot.swift` covers screenshots, annotations and the menu bar. `Recorder.swift` does screen recording, `Editor.swift` the video editor, and `build.sh` builds a universal `.app` and the `.dmg`.
+- **macOS** (`macos/`): `Sources/LocalShot.swift` covers screenshots, annotations and the menu bar. `Recorder.swift` does screen recording, `Editor.swift` the video editor, `LongShot.swift` long screenshots, and `build.sh` builds a universal `.app` and the `.dmg`.
 - **Windows & Linux** (`desktop/`):
   - `src-tauri/src/lib.rs`: tray, hotkeys, capture and clipboard.
   - `src-tauri/src/recorder.rs`: recording with ffmpeg, plus click and keystroke capture.
   - `src/overlay.*`: the screenshot and area-selection editor.
   - `src/fx.*`, `border.html`, `recbar.html`: the recording overlays.
   - `src-tauri/src/editor.rs` and `src/editor.*`: the video editor and its ffmpeg export.
-  - `src/shapes.js`: annotation drawing shared by the screenshot overlay and the editor.
+  - `src-tauri/src/longshot.rs` and `stitch.rs`: long screenshots (auto-scroll, stitching); `src/long.*` and `longbar.html`: the result window and the control bar.
+  - `src/shapes.js`: annotation drawing shared by the screenshot overlay and the editors.
 
 Pushing to `main` builds whichever app changed. Pushing a tag such as `v1.0.0` builds all three and attaches `LocalShot.dmg`, the Windows installer, the AppImage and the `.deb` to one GitHub Release.
 
