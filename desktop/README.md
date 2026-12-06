@@ -21,6 +21,8 @@ A tray app built with [Tauri 2](https://tauri.app): Rust for the system side (ho
 
 ### Platform notes
 
+- **Linux versions:** the AppImage and .deb are built on Ubuntu 24.04, so they need a distro from 2024 or later (Ubuntu 24.04+, Debian 13, Fedora 40+, current Arch/openSUSE). The screen-capture library needs PipeWire 1.0 or newer.
+
 - **Windows 11:** if Print Screen opens the Snipping Tool, use Ctrl+Shift+2, or turn off *Settings → Accessibility → Keyboard → Use the Print screen key to open screen capture*.
 - **Linux (X11):** everything works.
 - **Linux (Wayland):** screenshots go through the desktop's screenshot portal, which may ask for permission. Global hotkeys may need to be set in your desktop's keyboard settings instead (point them at `localshot`). A tray icon needs an AppIndicator-capable panel (built in on KDE and Ubuntu; GNOME needs the *AppIndicator* extension).

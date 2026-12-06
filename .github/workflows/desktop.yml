@@ -22,7 +22,7 @@ jobs:
             bundles: nsis
             artifact: LocalShot-Windows
             files: desktop/src-tauri/target/release/bundle/nsis/*.exe
-          - os: ubuntu-22.04
+          - os: ubuntu-24.04
             bundles: appimage,deb
             artifact: LocalShot-Linux
             files: |
