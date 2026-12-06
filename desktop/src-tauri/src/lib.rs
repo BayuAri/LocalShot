@@ -7,6 +7,7 @@
 //!   (see `recorder.rs`).
 //! Nothing ever leaves the computer.
 
+mod editor;
 mod recorder;
 
 use std::path::{Path, PathBuf};
@@ -323,7 +324,46 @@ pub(crate) fn update_tray_timer(app: &AppHandle, secs: u64, paused: bool) {
 }
 
 pub(crate) fn recording_saved(app: &AppHandle, path: &Path) {
-    let _ = app.opener().reveal_item_in_dir(path);
+    if recorder::load_settings(app).open_editor {
+        editor::open(app, path);
+    } else {
+        let _ = app.opener().reveal_item_in_dir(path);
+    }
+}
+
+// MARK: - Video editor commands
+
+#[tauri::command]
+async fn export_video(source: String, start: f64, end: f64, items: Vec<editor::ExportItem>) -> Result<String, String> {
+    let source = PathBuf::from(source);
+    tauri::async_runtime::spawn_blocking(move || editor::export(&source, start, end, items))
+        .await
+        .map_err(|e| e.to_string())?
+        .map(|p| p.display().to_string())
+}
+
+#[tauri::command]
+fn reveal_file(app: AppHandle, path: String) {
+    let _ = app.opener().reveal_item_in_dir(PathBuf::from(path));
+}
+
+fn choose_video_to_edit(app: &AppHandle) {
+    let app = app.clone();
+    std::thread::spawn(move || {
+        let dir = videos_dir();
+        let _ = std::fs::create_dir_all(&dir);
+        let picked = app
+            .dialog()
+            .file()
+            .set_title("Choose a video to trim and annotate")
+            .set_directory(&dir)
+            .add_filter("Video", &["mp4", "mov", "m4v", "webm", "mkv"])
+            .blocking_pick_file()
+            .and_then(|p| p.into_path().ok());
+        if let Some(path) = picked {
+            editor::open(&app, &path);
+        }
+    });
 }
 
 // MARK: - Tray
@@ -370,10 +410,12 @@ fn build_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
         options.append(&CheckMenuItem::with_id(app, "opt-keys", "Show Keystrokes", true, s.keys, None::<&str>)?)?;
         options.append(&CheckMenuItem::with_id(app, "opt-typing", "Show All Typing (not just shortcuts)", s.keys, s.all_typing, None::<&str>)?)?;
         options.append(&CheckMenuItem::with_id(app, "opt-countdown", "3-2-1 Countdown", true, s.countdown, None::<&str>)?)?;
+        options.append(&CheckMenuItem::with_id(app, "opt-editor", "Open Editor After Recording", true, s.open_editor, None::<&str>)?)?;
         options.append(&PredefinedMenuItem::separator(app)?)?;
         options.append(&CheckMenuItem::with_id(app, "opt-fps30", "30 fps", true, s.fps != 60, None::<&str>)?)?;
         options.append(&CheckMenuItem::with_id(app, "opt-fps60", "60 fps", true, s.fps == 60, None::<&str>)?)?;
         menu.append(&options)?;
+        menu.append(&MenuItem::with_id(app, "edit", "Edit Video…", !saving, None::<&str>)?)?;
     }
     menu.append(&PredefinedMenuItem::separator(app)?)?;
     menu.append(&MenuItem::with_id(app, "shots", "Open Screenshots Folder", true, None::<&str>)?)?;
@@ -413,6 +455,7 @@ fn on_menu(app: &AppHandle, id: &str) {
             let app = app.clone();
             std::thread::spawn(move || recorder::toggle_pause(&app));
         }
+        "edit" => choose_video_to_edit(app),
         "shots" => open_folder(app, screenshot_dir()),
         "videos" => open_folder(app, videos_dir()),
         "quit" => {
@@ -429,6 +472,7 @@ fn on_menu(app: &AppHandle, id: &str) {
                 "opt-keys" => s.keys = !s.keys,
                 "opt-typing" => s.all_typing = !s.all_typing,
                 "opt-countdown" => s.countdown = !s.countdown,
+                "opt-editor" => s.open_editor = !s.open_editor,
                 "opt-fps30" => s.fps = 30,
                 "opt-fps60" => s.fps = 60,
                 _ => {}
@@ -488,7 +532,9 @@ pub fn run() {
             save_image,
             start_recording,
             toggle_pause,
-            stop_recording
+            stop_recording,
+            export_video,
+            reveal_file
         ])
         .setup(|app| {
             build_tray(app.handle())?;

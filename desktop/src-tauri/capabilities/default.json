@@ -4,7 +4,8 @@
   "description": "Permissions for the overlay and recording helper windows",
   "windows": [
     "overlay-*",
-    "rec-*"
+    "rec-*",
+    "editor-*"
   ],
   "permissions": [
     "core:default",

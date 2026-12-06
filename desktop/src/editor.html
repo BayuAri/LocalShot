@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>LocalShot — Edit video</title>
+  <link rel="stylesheet" href="editor.css">
+</head>
+<body>
+  <header id="toolbar">
+    <div id="tools"></div>
+    <div class="sep"></div>
+    <div id="colors"></div>
+    <div class="sep"></div>
+    <label class="check"><input type="checkbox" id="fade" checked> Fade in/out</label>
+    <div class="grow"></div>
+    <span id="status"></span>
+    <button id="export" class="primary" title="Export the trimmed video with annotations (Ctrl+E)">Export MP4</button>
+  </header>
+
+  <main id="stage">
+    <video id="video" preload="auto" playsinline></video>
+    <canvas id="canvas"></canvas>
+  </main>
+
+  <section id="transport">
+    <button id="play" title="Play / pause (Space)"></button>
+    <span id="time">0:00.0 / 0:00.0</span>
+    <span id="hint">Drag the yellow ends to trim · drag bars to time annotations · double-click text to edit · drag handles or scroll to resize · Delete removes · Ctrl+Z undo</span>
+  </section>
+
+  <canvas id="strip"></canvas>
+  <div id="lanesWrap"><canvas id="lanes"></canvas></div>
+
+  <script type="module" src="editor.js"></script>
+</body>
+</html>

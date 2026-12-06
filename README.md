@@ -1,55 +1,57 @@
 # LocalShot
 
-Lightshot-style screenshots, screen recordings and a video editor that **never leave your computer**: no uploads, no account, no network calls.
+### The bug-evidence toolkit for QA engineers, built by a QA engineer
 
-Press a hotkey, drag over part of the screen, mark it up with arrows, boxes and text, then copy or save it. Or record that area to an `.mp4`, with your clicks and shortcuts shown in the video.
+Hi, I'm **Bayu** ([@BayuAri](https://github.com/BayuAri)), a QA engineer.
+
+A big part of QA work is *proving* what went wrong: a screenshot with the defect pointed out, a video of the steps to reproduce, a measurement showing the layout is off. Usually that means several tools, and many of them upload your captures to someone else's cloud. That's a problem when you're testing staging environments, client products under NDA, or screens full of real customer data.
+
+So I built **LocalShot**: one tool for all the evidence a tester needs, which keeps everything on your own machine. It has no uploads, no account and no network calls, and the same workflow works on macOS, Windows and Linux.
 
 | | macOS | Windows | Linux |
 |---|:-:|:-:|:-:|
-| Screenshots + annotations + smart guides | ✅ | ✅ | ✅ |
+| Annotated screenshots with pixel measurements | ✅ | ✅ | ✅ |
 | Screen recording to MP4 (pause, sound, clicks, keystrokes) | ✅ | ✅ | ✅ X11 |
-| Video editor (trim, timed annotations, blur, spotlight) | ✅ | coming next | coming next |
+| Video editor (trim, timed annotations, blur, spotlight) | ✅ | ✅ | ✅ |
 
 ---
 
-## Built by a QA engineer, for QA work
+## How I use it in QA work
 
-LocalShot was built by a QA engineer to cover the evidence-gathering part of everyday testing work: capture the defect, point at it, and get it into the ticket fast. It does that without sending anything to a third-party server.
-
-**Why local-only matters in QA.** Testers routinely capture staging and internal environments, test accounts, client products under NDA, and real customer data. Many screenshot tools upload captures to the cloud, or generate share links, by default. LocalShot never makes a network call, so evidence stays on the tester's machine until it is pasted into the team's own tracker.
-
-### How it maps to real QA tasks
-
-| QA task | What LocalShot gives you |
+| QA task | How LocalShot handles it |
 |---|---|
-| **Filing a bug with a screenshot** | Hotkey → select the area → arrow at the defect, box around it, text label (e.g. *Expected: 3 items · Actual: 2*) → **copy** → paste straight into Jira, Linear, Azure DevOps or a GitHub issue |
-| **Visual / layout bugs** | Smart guides show **pixel sizes and distances** while you draw, so you can report "the button is 12 px off-centre" or "padding is 16 px instead of 24 px" with the measurement visible in the screenshot |
-| **Steps-to-reproduce videos** | Record just the app window area. **Clicks show as rings and shortcuts as on-screen keys**, so developers see exactly what was clicked and pressed, with no narration needed |
+| **Filing a bug with a screenshot** | Hotkey → select the area → arrow at the defect, box around it, a label like *Expected: 3 items · Actual: 2* → **copy** → paste straight into Jira, Linear, Azure DevOps or a GitHub issue |
+| **Visual / layout bugs** | Smart guides show **pixel sizes and distances** while you draw, so the report can say "the button is 12 px off-centre" or "padding is 16 px instead of 24 px", with the measurement visible in the screenshot |
+| **Steps-to-reproduce videos** | Record just the app's area. **Clicks show as rings and shortcuts as on-screen keys**, so developers see exactly what was clicked and pressed, with no narration needed |
 | **Long or flaky reproductions** | **Pause** while you reset test data, wait for a deploy or retry a step. The paused time is cut out, so the video only shows the steps that matter |
-| **Protecting sensitive data** | Typing is **hidden by default** in recordings, so passwords entered during login flows don't end up in the video. On macOS, **blur** emails, tokens or customer details in the editor before sharing |
-| **Making the defect obvious** | On macOS, **trim** the video to the failing moment, add **timed arrows and labels**, and use **spotlight** to dim everything except the broken element |
-| **Cross-platform testing** | The same tool and the same workflow on macOS, Windows and Linux test machines |
-| **Restricted or offline labs** | Works fully offline, with no account and no sign-in, which also suits locked-down client laptops and air-gapped test environments |
+| **Protecting sensitive data** | Typing is **hidden by default** in recordings, so passwords entered during login flows don't end up in the video. In the editor, **blur** emails, tokens or customer details before sharing |
+| **Making the defect obvious** | **Trim** the video to the failing moment, add **timed arrows and labels**, and use **spotlight** to dim everything except the broken element |
+| **Cross-platform testing** | The same tool and shortcuts on macOS, Windows and Linux test machines |
+| **Restricted or offline labs** | Works fully offline, with no account or sign-in. Fine on locked-down client laptops and air-gapped test environments |
 
-### Example: a bug report in under a minute
+### A bug report in under a minute
 
 1. Reproduce the issue, then press **Ctrl+Shift+2** (**⇧⌘2** on macOS).
 2. Drag over the broken part of the page.
 3. Press **A** and draw an arrow at the problem, **R** to box it, then **T** to type *"Total should be $120.00"*.
 4. Press **Enter** to copy, and paste it into the ticket.
 
-For behaviour bugs, press **Ctrl+Shift+Alt+2** (**⌥⇧⌘2** on macOS) instead, record the steps, and stop. The `.mp4` is ready to attach, with every click and shortcut visible.
+For behaviour bugs, press **Ctrl+Shift+Alt+2** (**⌥⇧⌘2** on macOS) instead and record the steps. When you stop, the editor opens: trim it, add an arrow or blur, export, and attach the `.mp4`.
+
+### Where it's going
+
+LocalShot started as my own daily tool. The goal is a **one-stop toolkit for QA evidence**: everything between "I found a bug" and "the developer understands it". If you're a QA engineer and there's a part of that job you wish one tool handled, [open an issue](../../issues) and tell me.
 
 ---
 
 ## Contents
 
-- [Built by a QA engineer, for QA work](#built-by-a-qa-engineer-for-qa-work)
+- [How I use it in QA work](#how-i-use-it-in-qa-work)
 - [Download and install](#download-and-install)
 - [Screenshots](#screenshots)
 - [Smart guides](#smart-guides)
 - [Screen recording](#screen-recording)
-- [Video editor (macOS)](#video-editor-macos)
+- [Video editor](#video-editor)
 - [Settings and folders](#settings-and-folders)
 - [Platform notes](#platform-notes)
 - [Repository](#repository)
@@ -77,8 +79,8 @@ LocalShot sits in the **menu bar** (viewfinder icon) and the **Dock**. Clicking 
 
 ### Linux (2024 or newer distros: Ubuntu 24.04+, Debian 13, Fedora 40+, current Arch/openSUSE)
 
-- **Debian/Ubuntu:** `sudo apt install ./LocalShot_x.y.z_amd64.deb` (this also installs ffmpeg).
-- **Any distro:** make the AppImage executable (`chmod +x LocalShot_*.AppImage`) and run it. For screen recording, install **ffmpeg** with your package manager.
+- **Debian/Ubuntu:** `sudo apt install ./LocalShot_x.y.z_amd64.deb` (this also installs ffmpeg and the GStreamer video plugins the editor uses).
+- **Any distro:** make the AppImage executable (`chmod +x LocalShot_*.AppImage`) and run it. For screen recording and video export, install **ffmpeg** with your package manager.
 
 LocalShot sits in the **tray**. GNOME needs the *AppIndicator and KStatusNotifierItem Support* extension to show tray icons; KDE, Ubuntu, Xfce and Cinnamon show them out of the box.
 
@@ -143,29 +145,30 @@ While recording:
 |---|---|---|
 | macOS | `~/Pictures/LocalShot` | Copied to the clipboard (⌘V pastes the file into Finder, Slack or Mail) and opened in the **video editor** |
 | Windows | `Videos\LocalShot` | Shown in File Explorer |
-| Linux | `~/Videos/LocalShot` | Shown in the file manager |
+| Linux | `~/Videos/LocalShot` | Opened in the **video editor** (or shown in the file manager) |
 
-**Recording Options** (menu bar on macOS, tray on Windows/Linux): Record Computer Sound, Record Microphone, Highlight Clicks, Show Keystrokes, Show All Typing, 3-2-1 Countdown, and 30 or 60 fps. On macOS there's also Open Editor After Recording, Show in Finder When Done, and the recording hotkey.
-
----
-
-## Video editor (macOS)
-
-The editor opens when you stop a recording. You can also open it with **Edit Video…** in the menu, or by dropping any `.mp4`/`.mov` on the Dock icon. The Windows/Linux version is next on the roadmap.
-
-| Action | How |
-|---|---|
-| Trim | Drag the **yellow ends** of the thumbnail strip. Click or drag in the strip to jump around |
-| Play / pause | **Space** or the play button. **← / →** step one frame (Shift: 1 second) |
-| Annotate | Arrow **A**, Line **L**, Box **R**, Pen **P**, Marker **M**, Text **T**: draw on the video. Each shows for 3 seconds from the playhead |
-| Spotlight **S** | Draw a box; everything outside it is dimmed |
-| Blur **B** | Draw a box over anything private; it's blurred in the exported video (shown as a grey box while editing) |
-| When it shows | Each annotation has a bar under the strip. Drag the bar to move it in time; drag its ends to make it show longer or shorter |
-| Fade in/out | Checkbox for the selected annotation and new ones (on by default) |
-| Edit | Click to select, drag to move, **double-click text** to change it, drag **corner handles** to resize, **round end handles** to re-aim arrows. Scroll to change thickness or text size. Colours recolour it. **Delete** removes it, **⌘Z** undoes |
-| Export | **Export MP4** (⌘E) saves *name (edited).mp4* next to the original and copies it to the clipboard. The original is never changed |
+**Recording Options** (menu bar on macOS, tray on Windows/Linux): Record Computer Sound, Record Microphone, Highlight Clicks, Show Keystrokes, Show All Typing, 3-2-1 Countdown, and 30 or 60 fps. Also Open Editor After Recording, and on macOS Show in Finder When Done and the recording hotkey.
 
 ---
+
+## Video editor
+
+The editor opens when you stop a recording; switch this off with **Open Editor After Recording** in Recording Options. You can also open any `.mp4`/`.mov` with **Edit Video…** in the menu bar or tray, or on macOS by dropping it on the Dock icon.
+
+| Action | macOS | Windows & Linux |
+|---|---|---|
+| Trim | Drag the **yellow ends** of the thumbnail strip. Click or drag in the strip to jump around | Same |
+| Play / pause | **Space** or the play button. **← / →** step one frame (Shift: 1 second) | Same |
+| Annotate | Arrow **A**, Line **L**, Box **R**, Pen **P**, Marker **M**, Text **T**: draw on the video. Each shows for 3 seconds from the playhead | Same |
+| Spotlight **S** | Draw a box; everything outside it is dimmed | Same |
+| Blur **B** | Draw a box over anything private; it's blurred in the exported video | Same |
+| When it shows | Each annotation has a bar under the strip. Drag the bar to move it in time; drag its ends to make it show longer or shorter | Same |
+| Fade in/out | Checkbox for the selected annotation and new ones (on by default) | Same |
+| Edit | Click to select, drag to move, **double-click text** to change it, drag **corner handles** to resize, **round end handles** to re-aim arrows. Scroll to change thickness or text size (**⌥ + scroll** scales). Colours recolour it. **Delete** removes it | Same, with **Alt + scroll** to scale |
+| Undo | **⌘Z** | **Ctrl+Z** |
+| Export | **Export MP4** (⌘E): saves *name (edited).mp4* next to the original and copies it to the clipboard | **Export MP4** (Ctrl+E): saves *name (edited).mp4* next to the original and shows it in the file manager |
+
+The original video is never changed.
 
 ## Settings and folders
 
@@ -174,7 +177,7 @@ The editor opens when you stop a recording. You can also open it with **Edit Vid
 | Screenshots | `~/Pictures/LocalShot` (or wherever you last saved) | `Pictures/LocalShot` |
 | Recordings | `~/Pictures/LocalShot` | `Videos/LocalShot` |
 | Open the folders | Menu bar → Open Screenshots Folder | Tray → Open Screenshots / Recordings Folder |
-| Other options | Show Icon in Dock, Save Without Asking, Launch at Login, hotkey choices | Recording Options in the tray |
+| Other options | Show Icon in Dock, Save Without Asking, Launch at Login, hotkey choices | Recording Options in the tray (including Open Editor After Recording) |
 
 ## Platform notes
 
@@ -211,6 +214,8 @@ python/     The first prototype (Python/Tkinter), kept for reference
   - `src-tauri/src/recorder.rs`: recording with ffmpeg, plus click and keystroke capture.
   - `src/overlay.*`: the screenshot and area-selection editor.
   - `src/fx.*`, `border.html`, `recbar.html`: the recording overlays.
+  - `src-tauri/src/editor.rs` and `src/editor.*`: the video editor and its ffmpeg export.
+  - `src/shapes.js`: annotation drawing shared by the screenshot overlay and the editor.
 
 Pushing to `main` builds whichever app changed. Pushing a tag such as `v1.0.0` builds all three and attaches `LocalShot.dmg`, the Windows installer, the AppImage and the `.deb` to one GitHub Release.
 
@@ -233,4 +238,6 @@ On Windows, put an `ffmpeg.exe` at `desktop/src-tauri/binaries/ffmpeg-x86_64-pc-
 
 ---
 
-Made by [BayuAri](https://github.com/BayuAri).
+## About
+
+LocalShot is built and maintained by **Bayu** ([@BayuAri](https://github.com/BayuAri)), a QA engineer building the tools he wants to use at work. Feedback from other testers is the most useful kind, so issues and ideas are welcome.

@@ -14,12 +14,20 @@ A tray app built with [Tauri 2](https://tauri.app): Rust for the system side (ho
 | `src/fx.html/.js` | Click ripples, keystroke pill and countdown (these are recorded) |
 | `src/border.html` | Red border around the recorded area (kept out of the video) |
 | `src/recbar.html` | Floating timer with pause and stop |
+| `src/shapes.js` | Annotation model, drawing and hit-testing shared by the screenshot overlay and the editor |
+| `src/editor.html/.js/.css` | Video editor: trim strip, timing lanes, annotations, spotlight, blur |
+| `src-tauri/src/editor.rs` | Opens editor windows, serves the video to the editor over loopback HTTP, exports with ffmpeg |
 
 ### Recording pipeline
 
 - **Windows:** the bundled `ffmpeg.exe` captures with `ddagrab` (Desktop Duplication) and encodes H.264 with OpenH264, falling back to Media Foundation, `gdigrab` or MPEG-4. Computer sound (WASAPI loopback) and the microphone are captured with cpal into WAV files and mixed in when the recording finishes. The border and control bar use `WDA_EXCLUDEFROMCAPTURE`, so they're never recorded.
 - **Linux (X11):** the system ffmpeg captures with `x11grab` + libx264, and sound comes from PulseAudio/PipeWire (`@DEFAULT_MONITOR@` and the default microphone).
 - **Pause:** each pause ends an ffmpeg segment; at the end the segments are joined without re-encoding.
+
+### Editor pipeline
+
+- **Playback:** the web view's `<video>` element. The file is streamed from a small HTTP server bound to `127.0.0.1` with a random token per file and Range support, because WebKitGTK can't stream media from custom protocols.
+- **Export:** each annotation is rendered to a transparent PNG (shapes, text, spotlight) or sent as a rectangle (blur). ffmpeg trims the source (`-ss`/`-to`) and layers them with `overlay=…:enable='between(t,…)'`, `boxblur` and alpha `fade` filters.
 
 ## Build
 

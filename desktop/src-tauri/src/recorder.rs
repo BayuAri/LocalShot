@@ -31,11 +31,12 @@ pub struct Settings {
     pub all_typing: bool,
     pub countdown: bool,
     pub fps: u32,
+    pub open_editor: bool,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { sound: true, mic: true, clicks: true, keys: true, all_typing: false, countdown: true, fps: 30 }
+        Settings { sound: true, mic: true, clicks: true, keys: true, all_typing: false, countdown: true, fps: 30, open_editor: true }
     }
 }
 
@@ -188,6 +189,11 @@ pub fn preflight() -> Result<(), String> {
             return Err("Screen recording needs an X11 session for now.\n\nLog out, pick the \"Xorg\" / \"X11\" session on the login screen, and try again. Screenshots work on Wayland.".into());
         }
     }
+    preflight_ffmpeg()
+}
+
+/// Is ffmpeg available? (Needed for recording and for exporting edited videos.)
+pub fn preflight_ffmpeg() -> Result<(), String> {
     let ok = command(&ffmpeg_path()).arg("-version").stdout(Stdio::null()).stderr(Stdio::null()).status();
     match ok {
         Ok(s) if s.success() => Ok(()),
@@ -438,7 +444,7 @@ fn finish_running(mut run: Running) {
     let _ = run.log; // kept for debugging if needed
 }
 
-fn run_ffmpeg(args: &[String]) -> Result<(), String> {
+pub(crate) fn run_ffmpeg(args: &[String]) -> Result<(), String> {
     let out = command(&ffmpeg_path())
         .args(args)
         .stdin(Stdio::null())

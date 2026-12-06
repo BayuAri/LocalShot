@@ -30,13 +30,19 @@
     "linux": {
       "deb": {
         "depends": [
-          "ffmpeg"
+          "ffmpeg",
+          "gstreamer1.0-libav",
+          "gstreamer1.0-plugins-good"
         ]
       },
       "rpm": {
         "depends": [
-          "ffmpeg"
+          "ffmpeg",
+          "gstreamer1-plugins-good"
         ]
+      },
+      "appimage": {
+        "bundleMediaFramework": true
       }
     },
     "windows": {
