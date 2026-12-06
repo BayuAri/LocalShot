@@ -46,9 +46,16 @@ jobs:
       - name: Bundle ffmpeg (Windows)
         if: runner.os == 'Windows'
         shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          # LGPL build of FFmpeg 7.1 (BtbN): has ddagrab, gdigrab and Media Foundation H.264.
-          curl -fsSL -o ffmpeg.zip https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-n7.1-latest-win64-lgpl-7.1.zip
+          # Static LGPL build of FFmpeg (BtbN): has ddagrab, gdigrab and Media Foundation H.264.
+          # Pick the newest stable release build; fall back to the development build.
+          assets=$(gh release view latest -R BtbN/FFmpeg-Builds --json assets -q '.assets[].name')
+          name=$(echo "$assets" | grep -E '^ffmpeg-n[0-9.]+-latest-win64-lgpl-[0-9.]+\.zip$' | sort -V | tail -1)
+          [ -n "$name" ] || name=$(echo "$assets" | grep -E '^ffmpeg-master-latest-win64-lgpl\.zip$' | head -1)
+          echo "Using $name"
+          gh release download latest -R BtbN/FFmpeg-Builds -p "$name" -O ffmpeg.zip
           unzip -q ffmpeg.zip -d ffmpeg
           exe=$(find ffmpeg -name ffmpeg.exe | head -1)
           mkdir -p src-tauri/binaries
