@@ -1,9 +1,13 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Permissions for the screenshot overlay windows",
-  "windows": ["overlay-*"],
+  "description": "Permissions for the overlay and recording helper windows",
+  "windows": [
+    "overlay-*",
+    "rec-*"
+  ],
   "permissions": [
-    "core:default"
+    "core:default",
+    "core:window:allow-start-dragging"
   ]
 }

@@ -81,3 +81,14 @@ html, body {
   line-height: 1.2;
   min-width: 160px;
 }
+
+#toolbar button.record {
+  width: auto;
+  display: flex;
+  gap: 6px;
+  padding: 0 12px 0 9px;
+  background: #ff3b30;
+  font: 600 13px system-ui, -apple-system, "Segoe UI", Ubuntu, "Noto Sans", sans-serif;
+}
+#toolbar button.record:hover { background: #ff5a50; }
+#toolbar button.off { color: rgba(255, 255, 255, 0.45); }

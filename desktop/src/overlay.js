@@ -40,6 +40,9 @@ const state = {
   wheelAcc: 0,
   lastScroll: null,
   drawAnchor: null,
+  record: false,         // record mode: choose an area to record instead of annotating
+  sound: true,
+  mic: true,
 };
 
 // MARK: - Geometry helpers
@@ -376,7 +379,9 @@ function render() {
   c.restore();
 
   if (!s) {
-    const hint = "Drag to select an area   ·   Esc to cancel";
+    const hint = state.record
+      ? "Drag to choose an area to record   ·   Click for the full screen   ·   Esc to cancel"
+      : "Drag to select an area   ·   Esc to cancel";
     pill(c, hint, (W - pillWidth(hint)) / 2, H * 0.08);
     return;
   }
@@ -428,7 +433,8 @@ function render() {
   c.strokeStyle = "rgba(0,0,0,0.6)";
   c.strokeRect(s.x - 0.5, s.y - 0.5, s.w + 1, s.h + 1);
   c.setLineDash([5, 4]);
-  c.strokeStyle = "#fff";
+  c.strokeStyle = state.record ? "#ff3b30" : "#fff";
+  if (state.record) c.lineWidth = 2;
   c.strokeRect(s.x - 0.5, s.y - 0.5, s.w + 1, s.h + 1);
   c.restore();
   if (!toolbarEl.hidden || state.drag?.type === "resizeSel") rectHandles(s).forEach((p) => squareHandle(c, p));
@@ -533,6 +539,12 @@ const ICONS = {
   copy: '<rect x="8" y="8" width="12" height="12" rx="2" fill="none" stroke="currentColor" stroke-width="2"/><path d="M16 8V6a2 2 0 00-2-2H6a2 2 0 00-2 2v8a2 2 0 002 2h2" fill="none" stroke="currentColor" stroke-width="2"/>',
   save: '<path d="M12 4v11M7 10l5 5 5-5M5 20h14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>',
   close: '<path d="M6 6l12 12M18 6L6 18" stroke="#ff6961" stroke-width="2.2" stroke-linecap="round"/>',
+  record: '<circle cx="12" cy="12" r="8" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="12" cy="12" r="4" fill="currentColor"/>',
+  screen: '<rect x="3" y="4" width="18" height="12" rx="2" fill="none" stroke="currentColor" stroke-width="2"/><path d="M9 20h6M12 16v4" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>',
+  sound: '<path d="M4 9h4l5-4v14l-5-4H4z" fill="currentColor"/><path d="M16 8.5a5 5 0 010 7M18.5 6a8.5 8.5 0 010 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>',
+  soundOff: '<path d="M4 9h4l5-4v14l-5-4H4z" fill="currentColor"/><path d="M16 9l6 6M22 9l-6 6" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>',
+  mic: '<rect x="9" y="3" width="6" height="11" rx="3" fill="currentColor"/><path d="M5 11a7 7 0 0014 0M12 18v3" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>',
+  micOff: '<rect x="9" y="3" width="6" height="11" rx="3" fill="currentColor" opacity=".45"/><path d="M5 11a7 7 0 0014 0M12 18v3M4 4l16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>',
 };
 const TOOLS = [
   [null, "move", "Move (V)"], ["pen", "pen", "Pen (P)"], ["line", "line", "Line (L)"],
@@ -561,7 +573,48 @@ function separator() {
   toolbarEl.appendChild(d);
 }
 
+let soundButton, micButton;
+
+function buildRecordToolbar() {
+  const rec = button("record", "Start recording (Enter)", () => startRecording(false));
+  rec.className = "record";
+  rec.insertAdjacentHTML("beforeend", "<span>Record</span>");
+  button("screen", "Record the full screen", () => startRecording(true));
+  separator();
+  soundButton = button("sound", "Record computer sound", () => { state.sound = !state.sound; syncAudio(); });
+  micButton = button("mic", "Record microphone", () => { state.mic = !state.mic; syncAudio(); });
+  separator();
+  button("close", "Cancel (Esc)", closeAll);
+  toolbarEl.addEventListener("pointerdown", (e) => e.stopPropagation());
+  syncAudio(false);
+}
+
+function syncAudio(save = true) {
+  soundButton.innerHTML = svg(state.sound ? "sound" : "soundOff");
+  soundButton.title = state.sound ? "Computer sound: on" : "Computer sound: off";
+  soundButton.classList.toggle("off", !state.sound);
+  micButton.innerHTML = svg(state.mic ? "mic" : "micOff");
+  micButton.title = state.mic ? "Microphone: on" : "Microphone: off";
+  micButton.classList.toggle("off", !state.mic);
+  if (save) invoke("set_record_audio", { sound: state.sound, mic: state.mic });
+}
+
+/** Hand the chosen area (in physical pixels of this monitor) to the recorder. */
+async function startRecording(full) {
+  const s = state.sel;
+  const k = state.scale;
+  const area = full || !s
+    ? { x: 0, y: 0, w: 0, h: 0, full: true }
+    : { x: Math.round(s.x * k), y: Math.round(s.y * k), w: Math.round(s.w * k), h: Math.round(s.h * k), full: false };
+  try {
+    await invoke("start_recording", { index, ...area });
+  } catch (err) {
+    console.error(err);
+  }
+}
+
 function buildToolbar() {
+  if (state.record) { buildRecordToolbar(); return; }
   for (const [tool, icon, title] of TOOLS) {
     const b = button(icon, title, () => setTool(tool === state.tool && tool !== null ? null : tool));
     b.dataset.tool = tool ?? "";
@@ -587,6 +640,7 @@ function buildToolbar() {
 }
 
 function refreshToolbar() {
+  if (state.record) { updateCursor(); return; }
   toolButtons.forEach((b) => b.classList.toggle("active", (b.dataset.tool || null) === state.tool));
   swatches.forEach((s, i) => s.classList.toggle("active", i === state.colorIndex));
   updateCursor();
@@ -873,6 +927,7 @@ canvas.addEventListener("pointerup", () => {
     case "select": {
       const s = state.sel;
       if (s && s.w >= 4 && s.h >= 4) positionToolbar();
+      else if (state.record) { state.sel = null; startRecording(true); }
       else { state.sel = null; hideToolbar(); }
       break;
     }
@@ -912,6 +967,7 @@ canvas.addEventListener("pointerup", () => {
 });
 
 canvas.addEventListener("dblclick", (e) => {
+  if (state.record) return;
   const p = pointOf(e);
   if (!state.sel || !contains(state.sel, p)) return;
   const i = hitIndex(p);
@@ -922,6 +978,7 @@ canvas.addEventListener("dblclick", (e) => {
 // otherwise change the size for the next annotation. Alt + scroll scales the whole shape.
 canvas.addEventListener("wheel", (e) => {
   e.preventDefault();
+  if (state.record) return;
   state.wheelAcc += -e.deltaY;
   const threshold = e.deltaMode === 0 ? 40 : 1;
   if (Math.abs(state.wheelAcc) < threshold) return;
@@ -955,6 +1012,11 @@ const SHORTCUTS = { v: null, p: "pen", l: "line", a: "arrow", r: "rect", m: "mar
 
 window.addEventListener("keydown", (e) => {
   if (state.editor) return; // the text box handles its own keys
+  if (state.record) {
+    if (e.key === "Escape") closeAll();
+    else if (e.key === "Enter" || e.key === " ") { e.preventDefault(); startRecording(!state.sel); }
+    return;
+  }
   const mod = e.ctrlKey || e.metaKey;
   const key = e.key.toLowerCase();
   if (mod && key === "c") { e.preventDefault(); finish("copy"); return; }
@@ -1152,6 +1214,12 @@ function resize() {
 }
 
 async function start() {
+  try {
+    const m = await invoke("get_mode");
+    state.record = m.mode === "record";
+    state.sound = m.sound;
+    state.mic = m.mic;
+  } catch (_) { /* older backend: screenshot mode */ }
   buildToolbar();
   T.event.listen("ls-selection-started", (e) => { if (e.payload !== label) clearSelection(); });
   window.addEventListener("resize", resize);

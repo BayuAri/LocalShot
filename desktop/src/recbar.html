@@ -1,0 +1,47 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>LocalShot recording</title>
+<style>
+  html, body { margin: 0; height: 100%; background: transparent; overflow: hidden;
+    font-family: system-ui, -apple-system, "Segoe UI", Ubuntu, "Noto Sans", sans-serif; user-select: none; }
+  #bar { position: fixed; top: 4px; left: 4px; right: 4px; height: 40px; display: flex; align-items: center; gap: 8px; padding: 0 8px 0 14px;
+    border-radius: 12px; background: rgba(28,28,30,.94); color: #fff; box-shadow: 0 3px 12px rgba(0,0,0,.4); }
+  #dot { width: 10px; height: 10px; border-radius: 50%; background: #ff3b30; animation: pulse 1.2s infinite; }
+  body.paused #dot { background: #ff9f0a; animation: none; }
+  @keyframes pulse { 50% { opacity: .35; } }
+  #time { font-variant-numeric: tabular-nums; font-size: 14px; font-weight: 600; min-width: 46px; }
+  #state { font-size: 12px; color: #aaa; flex: 1; }
+  button { width: 32px; height: 30px; border: 0; border-radius: 8px; background: rgba(255,255,255,.1);
+    color: #fff; display: grid; place-items: center; cursor: pointer; padding: 0; }
+  button:hover { background: rgba(255,255,255,.2); }
+  #stop { background: #ff3b30; }
+  #stop:hover { background: #ff5a50; }
+  svg { width: 16px; height: 16px; }
+</style></head>
+<body>
+<div id="bar" data-tauri-drag-region>
+  <div id="dot" data-tauri-drag-region></div>
+  <div id="time" data-tauri-drag-region>0:00</div>
+  <div id="state" data-tauri-drag-region>Recording</div>
+  <button id="pause" title="Pause (Ctrl+Shift+Alt+P)"></button>
+  <button id="stop" title="Stop and save (Ctrl+Shift+Alt+2)">
+    <svg viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2" fill="currentColor"/></svg>
+  </button>
+</div>
+<script>
+  const { invoke } = window.__TAURI__.core;
+  const PAUSE = '<svg viewBox="0 0 24 24"><rect x="6" y="5" width="4" height="14" rx="1" fill="currentColor"/><rect x="14" y="5" width="4" height="14" rx="1" fill="currentColor"/></svg>';
+  const PLAY = '<svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z" fill="currentColor"/></svg>';
+  const pause = document.getElementById("pause");
+  pause.innerHTML = PAUSE;
+  pause.onclick = () => invoke("toggle_pause");
+  document.getElementById("stop").onclick = () => invoke("stop_recording");
+  window.__TAURI__.event.listen("rec-state", (e) => {
+    const { secs, paused } = e.payload;
+    document.getElementById("time").textContent = `${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, "0")}`;
+    document.getElementById("state").textContent = paused ? "Paused" : "Recording";
+    document.body.classList.toggle("paused", paused);
+    pause.innerHTML = paused ? PLAY : PAUSE;
+    pause.title = paused ? "Resume (Ctrl+Shift+Alt+P)" : "Pause (Ctrl+Shift+Alt+P)";
+  });
+</script>
+</body></html>

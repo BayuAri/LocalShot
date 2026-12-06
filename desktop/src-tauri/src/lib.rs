@@ -1,50 +1,89 @@
 //! LocalShot for Windows and Linux.
 //!
-//! A tray app: a global hotkey captures every monitor, opens a full-screen overlay
-//! window per monitor (the web UI in `src/`), and the overlay sends the finished,
-//! annotated PNG back here to be copied or saved. Nothing ever leaves the computer.
+//! A tray app. A global hotkey captures every monitor and opens a full-screen overlay
+//! window per monitor (the web UI in `src/`):
+//! - screenshot mode: select an area, annotate, then copy or save (PNG comes back here);
+//! - record mode: select an area (or click for full screen), then record it to .mp4
+//!   (see `recorder.rs`).
+//! Nothing ever leaves the computer.
 
-use std::path::PathBuf;
+mod recorder;
+
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use image::codecs::png::{CompressionType, FilterType, PngEncoder};
 use image::ImageEncoder;
 use tauri::image::Image;
 use tauri::ipc::{InvokeBody, Request, Response};
-use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
+use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu};
 use tauri::tray::TrayIconBuilder;
-use tauri::{AppHandle, Manager, PhysicalPosition, PhysicalSize, RunEvent, State, WebviewUrl, WebviewWindowBuilder};
+use tauri::{AppHandle, Manager, PhysicalPosition, PhysicalSize, RunEvent, State, WebviewUrl, WebviewWindowBuilder, Wry};
 use tauri_plugin_clipboard_manager::ClipboardExt;
-use tauri_plugin_dialog::DialogExt;
+use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
 use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut, ShortcutState};
 use tauri_plugin_opener::OpenerExt;
+
+use recorder::{Area, Monitor, RecState};
 
 /// One captured monitor.
 struct Capture {
     png: Vec<u8>,
-    x: i32,
-    y: i32,
-    width: u32,
-    height: u32,
+    monitor: Monitor,
 }
 
-#[derive(Default)]
+#[derive(Clone, Copy, PartialEq)]
+enum Mode {
+    Screenshot,
+    Record,
+}
+
 struct AppState {
     captures: Mutex<Vec<Capture>>,
     busy: Mutex<bool>,
+    mode: Mutex<Mode>,
+    stop_item: Mutex<Option<MenuItem<Wry>>>,
 }
 
-const HOTKEY_LABEL: &str = "Ctrl+Shift+2";
+impl Default for AppState {
+    fn default() -> Self {
+        AppState {
+            captures: Mutex::new(Vec::new()),
+            busy: Mutex::new(false),
+            mode: Mutex::new(Mode::Screenshot),
+            stop_item: Mutex::new(None),
+        }
+    }
+}
+
+const SCREENSHOT_HOTKEY: &str = "Ctrl+Shift+2";
+const RECORD_HOTKEY: &str = "Ctrl+Shift+Alt+2";
+const PAUSE_HOTKEY: &str = "Ctrl+Shift+Alt+P";
+
+fn screenshot_shortcut() -> Shortcut {
+    Shortcut::new(Some(Modifiers::CONTROL | Modifiers::SHIFT), Code::Digit2)
+}
+fn record_shortcut() -> Shortcut {
+    Shortcut::new(Some(Modifiers::CONTROL | Modifiers::SHIFT | Modifiers::ALT), Code::Digit2)
+}
+fn pause_shortcut() -> Shortcut {
+    Shortcut::new(Some(Modifiers::CONTROL | Modifiers::SHIFT | Modifiers::ALT), Code::KeyP)
+}
 
 fn screenshot_dir() -> PathBuf {
-    dirs::picture_dir()
-        .or_else(dirs::home_dir)
-        .unwrap_or_else(|| PathBuf::from("."))
-        .join("LocalShot")
+    dirs::picture_dir().or_else(dirs::home_dir).unwrap_or_else(|| PathBuf::from(".")).join("LocalShot")
+}
+
+pub(crate) fn videos_dir() -> PathBuf {
+    dirs::video_dir().or_else(dirs::home_dir).unwrap_or_else(|| PathBuf::from(".")).join("LocalShot")
 }
 
 fn file_name() -> String {
     chrono::Local::now().format("Screenshot %Y-%m-%d at %H.%M.%S.png").to_string()
+}
+
+pub(crate) fn show_error(app: &AppHandle, title: &str, text: &str) {
+    app.dialog().message(text).title(title).kind(MessageDialogKind::Error).show(|_| {});
 }
 
 // MARK: - Capture
@@ -63,12 +102,16 @@ fn capture_all() -> Result<Vec<Capture>, String> {
     let mut captures = Vec::new();
     for m in monitors {
         let img = m.capture_image().map_err(|e| format!("Couldn't capture the screen: {e}"))?;
+        let scale = m.scale_factor().map(|s| s as f64).unwrap_or(1.0).max(0.5);
         captures.push(Capture {
             png: encode_png(&img)?,
-            x: m.x().map_err(|e| e.to_string())?,
-            y: m.y().map_err(|e| e.to_string())?,
-            width: img.width(),
-            height: img.height(),
+            monitor: Monitor {
+                x: m.x().map_err(|e| e.to_string())?,
+                y: m.y().map_err(|e| e.to_string())?,
+                w: img.width(),
+                h: img.height(),
+                scale,
+            },
         });
     }
     if captures.is_empty() {
@@ -77,7 +120,17 @@ fn capture_all() -> Result<Vec<Capture>, String> {
     Ok(captures)
 }
 
-fn take_screenshot(app: &AppHandle) {
+fn begin(app: &AppHandle, mode: Mode) {
+    if mode == Mode::Record {
+        if recorder::is_recording(app) {
+            recorder::stop(app); // the record hotkey also stops a running recording
+            return;
+        }
+        if let Err(e) = recorder::preflight() {
+            show_error(app, "Can't record the screen", &e);
+            return;
+        }
+    }
     let state = app.state::<AppState>();
     {
         let mut busy = state.busy.lock().unwrap();
@@ -86,6 +139,7 @@ fn take_screenshot(app: &AppHandle) {
         }
         *busy = true;
     }
+    *state.mode.lock().unwrap() = mode;
     let app = app.clone();
     std::thread::spawn(move || match capture_all() {
         Ok(captures) => {
@@ -94,16 +148,16 @@ fn take_screenshot(app: &AppHandle) {
         }
         Err(err) => {
             *app.state::<AppState>().busy.lock().unwrap() = false;
-            app.dialog().message(err).title("LocalShot").show(|_| {});
+            show_error(&app, "LocalShot", &err);
         }
     });
 }
 
 fn open_overlays(app: &AppHandle, captures: Vec<Capture>) {
-    let geometry: Vec<(i32, i32, u32, u32)> = captures.iter().map(|c| (c.x, c.y, c.width, c.height)).collect();
+    let geometry: Vec<Monitor> = captures.iter().map(|c| c.monitor).collect();
     *app.state::<AppState>().captures.lock().unwrap() = captures;
 
-    for (i, (x, y, w, h)) in geometry.into_iter().enumerate() {
+    for (i, m) in geometry.into_iter().enumerate() {
         let label = format!("overlay-{i}");
         let built = WebviewWindowBuilder::new(app, &label, WebviewUrl::App("overlay.html".into()))
             .title("LocalShot")
@@ -115,8 +169,8 @@ fn open_overlays(app: &AppHandle, captures: Vec<Capture>) {
             .visible(false)
             .build();
         let Ok(win) = built else { continue };
-        let _ = win.set_position(PhysicalPosition::new(x, y));
-        let _ = win.set_size(PhysicalSize::new(w, h));
+        let _ = win.set_position(PhysicalPosition::new(m.x, m.y));
+        let _ = win.set_size(PhysicalSize::new(m.w, m.h));
         // Full screen covers taskbars/panels on Windows and Linux.
         #[cfg(not(target_os = "macos"))]
         let _ = win.set_fullscreen(true);
@@ -138,7 +192,7 @@ fn close_all_overlays(app: &AppHandle) {
     *state.busy.lock().unwrap() = false;
 }
 
-// MARK: - Commands (called from the overlay)
+// MARK: - Commands (called from the overlay and helper windows)
 
 /// The captured PNG for overlay `index`, as raw bytes.
 #[tauri::command]
@@ -149,8 +203,55 @@ fn get_capture(index: usize, state: State<'_, AppState>) -> Result<Response, Str
 }
 
 #[tauri::command]
+fn get_mode(app: AppHandle, state: State<'_, AppState>) -> serde_json::Value {
+    let s = recorder::load_settings(&app);
+    let mode = if *state.mode.lock().unwrap() == Mode::Record { "record" } else { "screenshot" };
+    serde_json::json!({ "mode": mode, "sound": s.sound, "mic": s.mic })
+}
+
+#[tauri::command]
+fn set_record_audio(app: AppHandle, sound: bool, mic: bool) {
+    let mut s = recorder::load_settings(&app);
+    s.sound = sound;
+    s.mic = mic;
+    recorder::save_settings(&app, &s);
+    rebuild_tray(&app);
+}
+
+#[tauri::command]
 fn close_overlays(app: AppHandle) {
     close_all_overlays(&app);
+}
+
+/// Start recording an area of overlay `index`'s monitor (physical pixels, monitor-relative).
+#[tauri::command]
+async fn start_recording(app: AppHandle, index: usize, x: i32, y: i32, w: u32, h: u32, full: bool) -> Result<(), String> {
+    let monitor = {
+        let state = app.state::<AppState>();
+        let caps = state.captures.lock().unwrap();
+        caps.get(index).map(|c| c.monitor).ok_or("No capture for this screen")?
+    };
+    close_all_overlays(&app);
+    let area = if full {
+        Area { monitor, x: 0, y: 0, w: monitor.w, h: monitor.h, full: true }
+    } else {
+        Area { monitor, x, y, w, h, full: false }
+    };
+    recorder::start(&app, area).map_err(|e| {
+        show_error(&app, "Couldn't start recording", &e);
+        e
+    })
+}
+
+#[tauri::command]
+fn toggle_pause(app: AppHandle) {
+    let handle = app.clone();
+    std::thread::spawn(move || recorder::toggle_pause(&handle));
+}
+
+#[tauri::command]
+fn stop_recording(app: AppHandle) {
+    recorder::stop(&app);
 }
 
 fn raw_body(request: &Request<'_>) -> Result<Vec<u8>, String> {
@@ -174,7 +275,7 @@ fn copy_image(app: AppHandle, request: Request<'_>) -> Result<(), String> {
         .map_err(|e| format!("Couldn't copy to the clipboard: {e}"))
 }
 
-/// Saves the finished PNG. Asks where, unless `quick` is set in the header.
+/// Saves the finished PNG. Asks where, unless `x-quick-save` is set.
 #[tauri::command]
 async fn save_image(app: AppHandle, request: Request<'_>) -> Result<Option<String>, String> {
     let bytes = raw_body(&request)?;
@@ -203,40 +304,151 @@ async fn save_image(app: AppHandle, request: Request<'_>) -> Result<Option<Strin
     Ok(Some(path.display().to_string()))
 }
 
-// MARK: - App
+// MARK: - Recording callbacks (from recorder.rs)
 
-fn open_folder(app: &AppHandle) {
-    let dir = screenshot_dir();
+pub(crate) fn recording_changed(app: &AppHandle) {
+    let handle = app.clone();
+    let _ = app.run_on_main_thread(move || rebuild_tray(&handle));
+}
+
+pub(crate) fn update_tray_timer(app: &AppHandle, secs: u64, paused: bool) {
+    let text = format!("{}:{:02}", secs / 60, secs % 60);
+    if let Some(item) = app.state::<AppState>().stop_item.lock().unwrap().as_ref() {
+        let _ = item.set_text(format!("■  Stop Recording   {text}"));
+    }
+    if let Some(tray) = app.tray_by_id("main") {
+        let what = if paused { "paused" } else { "recording" };
+        let _ = tray.set_tooltip(Some(format!("LocalShot — {what} {text}")));
+    }
+}
+
+pub(crate) fn recording_saved(app: &AppHandle, path: &Path) {
+    let _ = app.opener().reveal_item_in_dir(path);
+}
+
+// MARK: - Tray
+
+fn open_folder(app: &AppHandle, dir: PathBuf) {
     let _ = std::fs::create_dir_all(&dir);
     let _ = app.opener().open_path(dir.display().to_string(), None::<&str>);
 }
 
-fn build_tray(app: &AppHandle) -> tauri::Result<()> {
-    let take = MenuItem::with_id(app, "take", format!("Take Screenshot    {HOTKEY_LABEL}"), true, None::<&str>)?;
-    let folder = MenuItem::with_id(app, "folder", "Open Screenshots Folder", true, None::<&str>)?;
-    let quit = MenuItem::with_id(app, "quit", "Quit LocalShot", true, None::<&str>)?;
-    let separator = PredefinedMenuItem::separator(app)?;
-    let menu = Menu::with_items(app, &[&take, &folder, &separator, &quit])?;
+fn tray_icon(app: &AppHandle, recording: bool) -> Option<Image<'static>> {
+    if recording {
+        Image::from_bytes(include_bytes!("../icons/recording.png")).ok()
+    } else {
+        app.default_window_icon().map(|i| i.clone().to_owned())
+    }
+}
 
+fn build_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
+    let state = app.state::<AppState>();
+    let rec = app.state::<RecState>();
+    let saving = rec.saving.load(std::sync::atomic::Ordering::SeqCst);
+    let menu = Menu::new(app)?;
+
+    if recorder::is_recording(app) {
+        let stop = MenuItem::with_id(app, "stop", "■  Stop Recording", true, None::<&str>)?;
+        let pause_label = if recorder::is_paused(app) { "▶  Resume Recording" } else { "❚❚  Pause Recording" };
+        let pause = MenuItem::with_id(app, "pause", format!("{pause_label}   {PAUSE_HOTKEY}"), true, None::<&str>)?;
+        menu.append(&stop)?;
+        menu.append(&pause)?;
+        *state.stop_item.lock().unwrap() = Some(stop);
+    } else {
+        *state.stop_item.lock().unwrap() = None;
+        let take = MenuItem::with_id(app, "take", format!("Take Screenshot    {SCREENSHOT_HOTKEY}"), true, None::<&str>)?;
+        let record_label = if saving { "Saving recording…".to_string() } else { format!("Record Screen    {RECORD_HOTKEY}") };
+        let record = MenuItem::with_id(app, "record", record_label, !saving, None::<&str>)?;
+        menu.append(&take)?;
+        menu.append(&record)?;
+
+        let s = recorder::load_settings(app);
+        let options = Submenu::with_id(app, "options", "Recording Options", true)?;
+        options.append(&CheckMenuItem::with_id(app, "opt-sound", "Record Computer Sound", true, s.sound, None::<&str>)?)?;
+        options.append(&CheckMenuItem::with_id(app, "opt-mic", "Record Microphone", true, s.mic, None::<&str>)?)?;
+        options.append(&CheckMenuItem::with_id(app, "opt-clicks", "Highlight Clicks", true, s.clicks, None::<&str>)?)?;
+        options.append(&CheckMenuItem::with_id(app, "opt-keys", "Show Keystrokes", true, s.keys, None::<&str>)?)?;
+        options.append(&CheckMenuItem::with_id(app, "opt-typing", "Show All Typing (not just shortcuts)", s.keys, s.all_typing, None::<&str>)?)?;
+        options.append(&CheckMenuItem::with_id(app, "opt-countdown", "3-2-1 Countdown", true, s.countdown, None::<&str>)?)?;
+        options.append(&PredefinedMenuItem::separator(app)?)?;
+        options.append(&CheckMenuItem::with_id(app, "opt-fps30", "30 fps", true, s.fps != 60, None::<&str>)?)?;
+        options.append(&CheckMenuItem::with_id(app, "opt-fps60", "60 fps", true, s.fps == 60, None::<&str>)?)?;
+        menu.append(&options)?;
+    }
+    menu.append(&PredefinedMenuItem::separator(app)?)?;
+    menu.append(&MenuItem::with_id(app, "shots", "Open Screenshots Folder", true, None::<&str>)?)?;
+    menu.append(&MenuItem::with_id(app, "videos", "Open Recordings Folder", true, None::<&str>)?)?;
+    menu.append(&PredefinedMenuItem::separator(app)?)?;
+    menu.append(&MenuItem::with_id(app, "quit", "Quit LocalShot", true, None::<&str>)?)?;
+    Ok(menu)
+}
+
+fn rebuild_tray(app: &AppHandle) {
+    let Some(tray) = app.tray_by_id("main") else { return };
+    if let Ok(menu) = build_menu(app) {
+        let _ = tray.set_menu(Some(menu));
+    }
+    let recording = recorder::is_recording(app);
+    let _ = tray.set_icon(tray_icon(app, recording));
+    if !recording {
+        let _ = tray.set_tooltip(Some(format!("LocalShot — {SCREENSHOT_HOTKEY} screenshot, {RECORD_HOTKEY} record")));
+    }
+}
+
+fn after_menu_closes(app: &AppHandle, mode: Mode) {
+    let app = app.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(250));
+        begin(&app, mode);
+    });
+}
+
+fn on_menu(app: &AppHandle, id: &str) {
+    let mut s = recorder::load_settings(app);
+    match id {
+        "take" => after_menu_closes(app, Mode::Screenshot),
+        "record" => after_menu_closes(app, Mode::Record),
+        "stop" => recorder::stop(app),
+        "pause" => {
+            let app = app.clone();
+            std::thread::spawn(move || recorder::toggle_pause(&app));
+        }
+        "shots" => open_folder(app, screenshot_dir()),
+        "videos" => open_folder(app, videos_dir()),
+        "quit" => {
+            if recorder::is_recording(app) {
+                recorder::stop(app);
+            }
+            app.exit(0)
+        }
+        id if id.starts_with("opt-") => {
+            match id {
+                "opt-sound" => s.sound = !s.sound,
+                "opt-mic" => s.mic = !s.mic,
+                "opt-clicks" => s.clicks = !s.clicks,
+                "opt-keys" => s.keys = !s.keys,
+                "opt-typing" => s.all_typing = !s.all_typing,
+                "opt-countdown" => s.countdown = !s.countdown,
+                "opt-fps30" => s.fps = 30,
+                "opt-fps60" => s.fps = 60,
+                _ => {}
+            }
+            recorder::save_settings(app, &s);
+            rebuild_tray(app);
+        }
+        _ => {}
+    }
+}
+
+fn build_tray(app: &AppHandle) -> tauri::Result<()> {
+    let menu = build_menu(app)?;
     let mut tray = TrayIconBuilder::with_id("main")
-        .tooltip(format!("LocalShot — {HOTKEY_LABEL} to take a screenshot"))
+        .tooltip(format!("LocalShot — {SCREENSHOT_HOTKEY} screenshot, {RECORD_HOTKEY} record"))
         .menu(&menu)
         .show_menu_on_left_click(true)
-        .on_menu_event(|app, event| match event.id().as_ref() {
-            "take" => {
-                // Let the menu close before capturing.
-                let app = app.clone();
-                std::thread::spawn(move || {
-                    std::thread::sleep(std::time::Duration::from_millis(250));
-                    take_screenshot(&app);
-                });
-            }
-            "folder" => open_folder(app),
-            "quit" => app.exit(0),
-            _ => {}
-        });
-    if let Some(icon) = app.default_window_icon() {
-        tray = tray.icon(icon.clone());
+        .on_menu_event(|app, event| on_menu(app, event.id().as_ref()));
+    if let Some(icon) = tray_icon(app, false) {
+        tray = tray.icon(icon);
     }
     tray.build(app)?;
     Ok(())
@@ -246,38 +458,70 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
 pub fn run() {
     let app = tauri::Builder::default()
         .manage(AppState::default())
+        .manage(RecState::default())
         .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(
             tauri_plugin_global_shortcut::Builder::new()
-                .with_handler(|app, _shortcut, event| {
-                    if event.state() == ShortcutState::Pressed {
-                        take_screenshot(app);
+                .with_handler(|app, shortcut, event| {
+                    if event.state() != ShortcutState::Pressed {
+                        return;
+                    }
+                    if *shortcut == record_shortcut() {
+                        begin(app, Mode::Record);
+                    } else if *shortcut == pause_shortcut() {
+                        let app = app.clone();
+                        std::thread::spawn(move || recorder::toggle_pause(&app));
+                    } else {
+                        begin(app, Mode::Screenshot);
                     }
                 })
                 .build(),
         )
-        .invoke_handler(tauri::generate_handler![get_capture, close_overlays, copy_image, save_image])
+        .invoke_handler(tauri::generate_handler![
+            get_capture,
+            get_mode,
+            set_record_audio,
+            close_overlays,
+            copy_image,
+            save_image,
+            start_recording,
+            toggle_pause,
+            stop_recording
+        ])
         .setup(|app| {
             build_tray(app.handle())?;
             let shortcuts = app.global_shortcut();
-            if let Err(e) = shortcuts.register(Shortcut::new(Some(Modifiers::CONTROL | Modifiers::SHIFT), Code::Digit2)) {
-                eprintln!("Couldn't register {HOTKEY_LABEL}: {e}");
+            for (shortcut, label) in [
+                (screenshot_shortcut(), SCREENSHOT_HOTKEY),
+                (record_shortcut(), RECORD_HOTKEY),
+                (pause_shortcut(), PAUSE_HOTKEY),
+            ] {
+                if let Err(e) = shortcuts.register(shortcut) {
+                    eprintln!("Couldn't register {label}: {e}");
+                }
             }
             // Print Screen too, when the system lets us have it.
             let _ = shortcuts.register(Shortcut::new(None, Code::PrintScreen));
+            recorder::start_input_listener(app.handle());
             Ok(())
         })
         .build(tauri::generate_context!())
         .expect("error while building LocalShot");
 
-    app.run(|_app, event| {
+    app.run(|app, event| match event {
         // Stay in the tray when the last overlay window closes.
-        if let RunEvent::ExitRequested { api, code, .. } = event {
+        RunEvent::ExitRequested { api, code, .. } => {
             if code.is_none() {
                 api.prevent_exit();
             }
         }
+        RunEvent::Exit => {
+            if recorder::is_recording(app) {
+                recorder::stop(app);
+            }
+        }
+        _ => {}
     });
 }
