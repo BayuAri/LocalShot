@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <title>LocalShot — Long screenshot</title>
+  <title>LocalShot — Edit image</title>
   <link rel="stylesheet" href="long.css">
 </head>
 <body>
@@ -12,6 +12,7 @@
     <div id="colors"></div>
     <div class="sep"></div>
     <button id="undo" title="Undo (Ctrl+Z)"></button>
+    <button id="open" title="Open another image (Ctrl+O) · or drop images on this window">Open…</button>
     <div class="grow"></div>
     <span id="status"></span>
     <button id="save" title="Save as PNG (Ctrl+S)">Save</button>
@@ -23,7 +24,7 @@
     <canvas id="view"></canvas>
   </main>
 
-  <footer id="hint">Scroll to move through the page · draw on it with the tools · double-click text to edit · drag handles to resize · Alt + scroll changes thickness · Delete removes · Ctrl+Z undo</footer>
+  <footer id="hint">Scroll to move through the image · drop images here to open them · draw on it with the tools · double-click text to edit · drag handles to resize · Alt + scroll changes thickness · Delete removes · Ctrl+Z undo</footer>
 
   <script type="module" src="long.js"></script>
 </body>

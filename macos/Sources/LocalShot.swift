@@ -8,6 +8,7 @@ import Cocoa
 import Carbon.HIToolbox
 import ScreenCaptureKit
 import ServiceManagement
+import ImageIO
 import UniformTypeIdentifiers
 
 // MARK: - Settings
@@ -1636,6 +1637,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(captureItem)
         menu.addItem(item("Long Screenshot    \(longHotkey.title)", #selector(longFromMenu)))
         for it in recording.makeMenuItems() { menu.addItem(it) }
+        menu.addItem(item("Edit Image…", #selector(chooseImageToEdit)))
         menu.addItem(item("Edit Video…", #selector(chooseVideoToEdit)))
         menu.addItem(.separator())
 
@@ -1698,13 +1700,45 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         openEditor(url)
     }
 
-    /// Videos dropped on the Dock icon or opened with LocalShot.
+    /// Images and videos dropped on the Dock icon or opened with LocalShot.
     func application(_ application: NSApplication, open urls: [URL]) {
         for url in urls {
-            if let type = UTType(filenameExtension: url.pathExtension), type.conforms(to: .movie) {
+            guard let type = UTType(filenameExtension: url.pathExtension) else { continue }
+            if type.conforms(to: .movie) {
                 openEditor(url)
+            } else if type.conforms(to: .image) {
+                openImage(url)
             }
         }
+    }
+
+    @objc func chooseImageToEdit() {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.image]
+        panel.allowsMultipleSelection = true
+        panel.directoryURL = Settings.saveDirectory
+        panel.message = "Choose images to annotate"
+        NSApp.activate(ignoringOtherApps: true)
+        guard panel.runModal() == .OK else { return }
+        for url in panel.urls { openImage(url) }
+    }
+
+    /// Opens an image file in the image editor, upright (photos carry an EXIF rotation).
+    func openImage(_ url: URL) {
+        guard let src = CGImageSourceCreateWithURL(url as CFURL, nil),
+              let props = CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [CFString: Any],
+              let w = props[kCGImagePropertyPixelWidth] as? Int, let h = props[kCGImagePropertyPixelHeight] as? Int,
+              let image = CGImageSourceCreateThumbnailAtIndex(src, 0, [
+                  kCGImageSourceCreateThumbnailFromImageAlways: true,
+                  kCGImageSourceCreateThumbnailWithTransform: true,
+                  kCGImageSourceThumbnailMaxPixelSize: max(w, h),
+              ] as CFDictionary)
+        else {
+            alert("Couldn't open the image", "\(url.lastPathComponent) isn't an image LocalShot can read.")
+            return
+        }
+        let scale = NSScreen.main?.backingScaleFactor ?? 2
+        openLongEditor(image, scale: scale, source: url)
     }
 
     func hotKeyPressed(_ id: UInt32) {
@@ -1775,13 +1809,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
-    func openLongEditor(_ image: CGImage, scale: CGFloat) {
-        let editor = LongShotEditor(image: image, scale: scale)
+    func openLongEditor(_ image: CGImage, scale: CGFloat, source: URL? = nil) {
+        let editor = LongShotEditor(image: image, scale: scale, source: source)
         editor.onClose = { [weak self] closed in
             self?.longEditors.removeAll { $0 === closed }
         }
         editor.onCopy = { [weak self] img in self?.copyToClipboard(img) }
-        editor.onSave = { [weak self] img in self?.save(img) }
+        editor.onSave = { [weak self] img in
+            // Edited files are suggested next to the original as "name (edited).png".
+            let suggested = source.map {
+                $0.deletingLastPathComponent()
+                    .appendingPathComponent("\($0.deletingPathExtension().lastPathComponent) (edited).png")
+            }
+            self?.save(img, suggested: suggested)
+        }
+        editor.onOpen = { [weak self] in self?.chooseImageToEdit() }
+        editor.onOpenFiles = { [weak self] urls in urls.forEach { self?.openImage($0) } }
         longEditors.append(editor)
         editor.show()
     }
@@ -1795,28 +1838,43 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         NSSound(named: NSSound.Name("Pop"))?.play()
     }
 
+    /// `url`, or "name 2.png", "name 3.png"… if it's taken.
+    private static func unusedURL(_ url: URL) -> URL {
+        guard FileManager.default.fileExists(atPath: url.path) else { return url }
+        let dir = url.deletingLastPathComponent()
+        let stem = url.deletingPathExtension().lastPathComponent
+        let ext = url.pathExtension.isEmpty ? "png" : url.pathExtension
+        var n = 2
+        while true {
+            let next = dir.appendingPathComponent("\(stem) \(n).\(ext)")
+            if !FileManager.default.fileExists(atPath: next.path) { return next }
+            n += 1
+        }
+    }
+
     private static func fileName() -> String {
         let f = DateFormatter()
         f.dateFormat = "yyyy-MM-dd 'at' HH.mm.ss"
         return "Screenshot \(f.string(from: Date())).png"
     }
 
-    func save(_ image: CGImage) {
-        let dir = Settings.saveDirectory
+    func save(_ image: CGImage, suggested: URL? = nil) {
+        let dir = suggested?.deletingLastPathComponent() ?? Settings.saveDirectory
+        let name = suggested?.lastPathComponent ?? Self.fileName()
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
 
-        var url = dir.appendingPathComponent(Self.fileName())
+        var url = Self.unusedURL(dir.appendingPathComponent(name))
         if !Settings.quickSave {
             let panel = NSSavePanel()
             panel.allowedContentTypes = [.png, .jpeg]
             panel.directoryURL = dir
-            panel.nameFieldStringValue = Self.fileName()
+            panel.nameFieldStringValue = name
             panel.canCreateDirectories = true
             panel.isExtensionHidden = false
             NSApp.activate(ignoringOtherApps: true)
             guard panel.runModal() == .OK, let chosen = panel.url else { return }
             url = chosen
-            Settings.saveDirectory = chosen.deletingLastPathComponent()
+            if suggested == nil { Settings.saveDirectory = chosen.deletingLastPathComponent() }
         }
 
         let rep = NSBitmapImageRep(cgImage: image)
@@ -1868,6 +1926,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             pause.target = recording
             menu.addItem(pause)
         }
+        menu.addItem(item("Edit Image…", #selector(chooseImageToEdit)))
         menu.addItem(item("Edit Video…", #selector(chooseVideoToEdit)))
         menu.addItem(item("Open Screenshots Folder", #selector(openFolder)))
         return menu
@@ -1888,6 +1947,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                              action: #selector(RecordingController.toggle), keyEquivalent: "")
         rec.target = recording
         appMenu.addItem(rec)
+        appMenu.addItem(item("Edit Image…", #selector(chooseImageToEdit)))
         appMenu.addItem(item("Edit Video…", #selector(chooseVideoToEdit)))
         appMenu.addItem(item("Open Screenshots Folder", #selector(openFolder)))
         appMenu.addItem(.separator())

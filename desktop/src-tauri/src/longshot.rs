@@ -6,9 +6,11 @@
 //! Moving the mouse, scrolling yourself or using the keyboard hands scrolling over to
 //! you: LocalShot then keeps capturing while you scroll at your own pace.
 //!
-//! The result opens in a window where it can be annotated, copied or saved.
+//! The result opens in a window where it can be annotated, copied or saved. The same
+//! window edits any image file (Edit Image… in the tray, or dropped on the window).
 
 use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
@@ -38,7 +40,57 @@ pub struct LongImage {
     pub scale: f64,
     /// Tiles of the annotated image sent back for copying/saving, by y offset.
     pub tiles: Vec<(u32, Vec<u8>)>,
+    /// The file it came from, for images opened with Edit Image….
+    pub source: Option<PathBuf>,
 }
+
+/// Image files the editor opens.
+pub const IMAGE_EXTENSIONS: &[&str] = &["png", "jpg", "jpeg", "gif", "bmp", "webp", "tif", "tiff", "ico"];
+
+pub fn is_image(path: &Path) -> bool {
+    path.extension()
+        .and_then(|e| e.to_str())
+        .map(|e| IMAGE_EXTENSIONS.contains(&e.to_ascii_lowercase().as_str()))
+        .unwrap_or(false)
+}
+
+/// Pixels per point of the main screen, so annotation sizes match screenshots.
+fn screen_scale() -> f64 {
+    xcap::Monitor::all()
+        .ok()
+        .and_then(|all| {
+            let primary = all.iter().find(|m| m.is_primary().unwrap_or(false)).or(all.first())?;
+            primary.scale_factor().ok().map(|s| s as f64)
+        })
+        .unwrap_or(1.0)
+        .max(1.0)
+}
+
+/// Open an image file in the editor (photos are turned upright using their EXIF tag).
+pub fn open_file(app: &AppHandle, path: &Path) -> Result<(), String> {
+    use image::ImageDecoder;
+    let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+    let fail = |e: &dyn std::fmt::Display| format!("Couldn't open {name}: {e}");
+    let mut decoder = image::ImageReader::open(path)
+        .map_err(|e| fail(&e))?
+        .with_guessed_format()
+        .map_err(|e| fail(&e))?
+        .into_decoder()
+        .map_err(|e| fail(&e))?;
+    let orientation = decoder.orientation().unwrap_or(image::metadata::Orientation::NoTransforms);
+    let mut img = image::DynamicImage::from_decoder(decoder).map_err(|e| fail(&e))?;
+    img.apply_orientation(orientation);
+    let rgba = img.to_rgba8();
+    let (w, h) = rgba.dimensions();
+    if w == 0 || h == 0 {
+        return Err(format!("{name} is empty."));
+    }
+    let png = crate::encode_png(&rgba)?;
+    let title = format!("Edit — {name} — {w} × {h}");
+    open_viewer(app, LongImage { png, w, h, scale: screen_scale(), tiles: Vec::new(), source: Some(path.to_path_buf()) }, title);
+    Ok(())
+}
+
 
 #[derive(Default)]
 pub struct LongState {
@@ -133,7 +185,10 @@ pub fn start(app: &AppHandle, area: Area) -> Result<(), String> {
         ACTIVE.store(false, Ordering::SeqCst);
         *PARKED.lock().unwrap() = None;
         match result {
-            Ok(Some(img)) => open_viewer(&app, img),
+            Ok(Some(img)) => {
+                let title = format!("Long screenshot — {} × {}", img.w, img.h);
+                open_viewer(&app, img, title)
+            }
             Ok(None) => {}
             Err(e) => crate::show_error(&app, "Long screenshot", &e),
         }
@@ -277,23 +332,23 @@ fn run(app: &AppHandle, area: Area) -> Result<Option<LongImage>, String> {
     let (w, h, rgba) = stitcher.into_image();
     let img = image::RgbaImage::from_raw(w as u32, h as u32, rgba).ok_or("Couldn't build the image")?;
     let png = crate::encode_png(&img)?;
-    Ok(Some(LongImage { png, w: w as u32, h: h as u32, scale: m.scale, tiles: Vec::new() }))
+    Ok(Some(LongImage { png, w: w as u32, h: h as u32, scale: m.scale, tiles: Vec::new(), source: None }))
 }
 
-fn open_viewer(app: &AppHandle, img: LongImage) {
+fn open_viewer(app: &AppHandle, img: LongImage, title: String) {
     let state = app.state::<LongState>();
     let id = {
         let mut n = state.next.lock().unwrap();
         *n += 1;
         *n
     };
-    let (w, h, scale) = (img.w, img.h, img.scale);
+    let scale = img.scale;
     state.images.lock().unwrap().insert(id, img);
     let handle = app.clone();
     let _ = app.run_on_main_thread(move || {
         let url = format!("long.html#id={id}&scale={scale}");
         let built = WebviewWindowBuilder::new(&handle, format!("long-view-{id}"), WebviewUrl::App(url.into()))
-            .title(format!("Long screenshot — {w} × {h}"))
+            .title(title)
             .inner_size(1100.0, 820.0)
             .min_inner_size(640.0, 420.0)
             .center()
@@ -303,12 +358,21 @@ fn open_viewer(app: &AppHandle, img: LongImage) {
             let _ = win.set_focus();
             let label = win.label().to_string();
             let h2 = handle.clone();
-            win.on_window_event(move |e| {
-                if let tauri::WindowEvent::Destroyed = e {
+            win.on_window_event(move |e| match e {
+                tauri::WindowEvent::Destroyed => {
                     if let Some(id) = label.strip_prefix("long-view-").and_then(|s| s.parse::<u32>().ok()) {
                         h2.state::<LongState>().images.lock().unwrap().remove(&id);
                     }
                 }
+                // Images dropped on the window open in editors of their own.
+                tauri::WindowEvent::DragDrop(tauri::DragDropEvent::Drop { paths, .. }) => {
+                    for p in paths.iter().filter(|p| is_image(p)) {
+                        if let Err(err) = open_file(&h2, p) {
+                            crate::show_error(&h2, "Edit image", &err);
+                        }
+                    }
+                }
+                _ => {}
             });
         }
     });

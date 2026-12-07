@@ -332,11 +332,11 @@ fn long_tile(request: Request<'_>, state: State<'_, longshot::LongState>) -> Res
 /// Put the tiles sent with `long_tile` together, then copy or save the result.
 #[tauri::command]
 async fn long_output(app: AppHandle, id: u32, action: String) -> Result<Option<String>, String> {
-    let (w, h, tiles, original) = {
+    let (w, h, tiles, original, source) = {
         let state = app.state::<longshot::LongState>();
         let mut images = state.images.lock().unwrap();
-        let img = images.get_mut(&id).ok_or("This long screenshot is gone")?;
-        (img.w, img.h, std::mem::take(&mut img.tiles), img.png.clone())
+        let img = images.get_mut(&id).ok_or("This image is gone")?;
+        (img.w, img.h, std::mem::take(&mut img.tiles), img.png.clone(), img.source.clone())
     };
     let handle = app.clone();
     let rgba = tauri::async_runtime::spawn_blocking(move || -> Result<image::RgbaImage, String> {
@@ -361,9 +361,30 @@ async fn long_output(app: AppHandle, id: u32, action: String) -> Result<Option<S
             .map(|_| None)
             .map_err(|e| format!("Couldn't copy to the clipboard: {e}"));
     }
-    let Some(path) = pick_save_path(&handle, action == "quick") else { return Ok(None) };
+    // Edited files go next to the original as "name (edited).png".
+    let (dir, name) = match &source {
+        Some(src) => (
+            src.parent().map(|p| p.to_path_buf()).unwrap_or_else(screenshot_dir),
+            format!("{} (edited).png", src.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default()),
+        ),
+        None => (screenshot_dir(), file_name()),
+    };
+    let quick = action == "quick";
+    let path = tauri::async_runtime::spawn_blocking(move || pick_save_path_in(&handle, quick, dir, name))
+        .await
+        .map_err(|e| e.to_string())?;
+    let Some(path) = path else { return Ok(None) };
     tauri::async_runtime::spawn_blocking(move || {
-        rgba.save_with_format(&path, image::ImageFormat::Png).map_err(|e| format!("Couldn't save: {e}"))?;
+        let format = match path.extension().and_then(|e| e.to_str()).map(|e| e.to_ascii_lowercase()).as_deref() {
+            Some("jpg") | Some("jpeg") => image::ImageFormat::Jpeg,
+            _ => image::ImageFormat::Png,
+        };
+        let out = if format == image::ImageFormat::Jpeg {
+            image::DynamicImage::ImageRgba8(rgba).to_rgb8().save_with_format(&path, format)
+        } else {
+            rgba.save_with_format(&path, format)
+        };
+        out.map_err(|e| format!("Couldn't save: {e}"))?;
         Ok(Some(path.display().to_string()))
     })
     .await
@@ -414,18 +435,75 @@ async fn save_image(app: AppHandle, request: Request<'_>) -> Result<Option<Strin
 }
 
 /// Where to save a screenshot: asks, unless `quick`. Blocks, so not on the main thread.
+fn unused_path(dir: &std::path::Path, name: &str) -> PathBuf {
+    let first = dir.join(name);
+    if !first.exists() {
+        return first;
+    }
+    let p = std::path::Path::new(name);
+    let stem = p.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+    let ext = p.extension().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "png".into());
+    (2..).map(|n| dir.join(format!("{stem} {n}.{ext}"))).find(|p| !p.exists()).unwrap()
+}
+
+/// Open files given on the command line: images in the image editor, videos in the
+/// video editor.
+fn open_paths(app: &AppHandle, paths: impl Iterator<Item = PathBuf>) {
+    for p in paths.filter(|p| p.is_file()) {
+        let ext = p.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
+        if longshot::is_image(&p) {
+            if let Err(e) = longshot::open_file(app, &p) {
+                show_error(app, "Edit image", &e);
+            }
+        } else if ["mp4", "mov", "m4v", "webm", "mkv"].contains(&ext.as_str()) {
+            editor::open(app, &p);
+        }
+    }
+}
+
+/// Ask for an image file and open it in the image editor.
+fn choose_image_to_edit(app: &AppHandle) {
+    let app = app.clone();
+    std::thread::spawn(move || {
+        let dir = screenshot_dir();
+        let picked = app
+            .dialog()
+            .file()
+            .set_title("Choose an image to annotate")
+            .set_directory(&dir)
+            .add_filter("Image", longshot::IMAGE_EXTENSIONS)
+            .blocking_pick_files()
+            .unwrap_or_default();
+        for p in picked.into_iter().filter_map(|p| p.into_path().ok()) {
+            if let Err(e) = longshot::open_file(&app, &p) {
+                show_error(&app, "Edit image", &e);
+            }
+        }
+    });
+}
+
+#[tauri::command]
+fn open_image_dialog(app: AppHandle) {
+    choose_image_to_edit(&app);
+}
+
 fn pick_save_path(app: &AppHandle, quick: bool) -> Option<PathBuf> {
-    let dir = screenshot_dir();
+    pick_save_path_in(app, quick, screenshot_dir(), file_name())
+}
+
+/// `quick` saves to `dir/name` without asking (adding " 2", " 3"… if it exists).
+fn pick_save_path_in(app: &AppHandle, quick: bool, dir: PathBuf, name: String) -> Option<PathBuf> {
     let _ = std::fs::create_dir_all(&dir);
     let path = if quick {
-        Some(dir.join(file_name()))
+        Some(unused_path(&dir, &name))
     } else {
         app.dialog()
             .file()
-            .set_title("Save screenshot")
+            .set_title("Save image")
             .set_directory(&dir)
-            .set_file_name(file_name())
+            .set_file_name(&name)
             .add_filter("PNG image", &["png"])
+            .add_filter("JPEG image", &["jpg", "jpeg"])
             .blocking_save_file()
             .and_then(|p| p.into_path().ok())
     };
@@ -529,6 +607,7 @@ fn build_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
         *state.stop_item.lock().unwrap() = None;
         let take = MenuItem::with_id(app, "take", format!("Take Screenshot    {SCREENSHOT_HOTKEY}"), true, None::<&str>)?;
         let long = MenuItem::with_id(app, "long", format!("Long Screenshot    {LONG_HOTKEY}"), true, None::<&str>)?;
+        let edit_image = MenuItem::with_id(app, "edit-image", "Edit Image…", true, None::<&str>)?;
         let record_label = if saving { "Saving recording…".to_string() } else { format!("Record Screen    {RECORD_HOTKEY}") };
         let record = MenuItem::with_id(app, "record", record_label, !saving, None::<&str>)?;
         menu.append(&take)?;
@@ -548,6 +627,7 @@ fn build_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
         options.append(&CheckMenuItem::with_id(app, "opt-fps30", "30 fps", true, s.fps != 60, None::<&str>)?)?;
         options.append(&CheckMenuItem::with_id(app, "opt-fps60", "60 fps", true, s.fps == 60, None::<&str>)?)?;
         menu.append(&options)?;
+        menu.append(&edit_image)?;
         menu.append(&MenuItem::with_id(app, "edit", "Edit Video…", !saving, None::<&str>)?)?;
     }
     menu.append(&PredefinedMenuItem::separator(app)?)?;
@@ -590,6 +670,7 @@ fn on_menu(app: &AppHandle, id: &str) {
             std::thread::spawn(move || recorder::toggle_pause(&app));
         }
         "edit" => choose_video_to_edit(app),
+        "edit-image" => choose_image_to_edit(app),
         "shots" => open_folder(app, screenshot_dir()),
         "videos" => open_folder(app, videos_dir()),
         "quit" => {
@@ -635,6 +716,10 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let app = tauri::Builder::default()
+        // A second launch (e.g. "Open with LocalShot") hands its files to the running app.
+        .plugin(tauri_plugin_single_instance::init(|app, argv, cwd| {
+            open_paths(app, argv.iter().skip(1).map(|a| std::path::Path::new(&cwd).join(a)));
+        }))
         .manage(AppState::default())
         .manage(RecState::default())
         .manage(longshot::LongState::default())
@@ -674,6 +759,7 @@ pub fn run() {
             get_long_image,
             long_tile,
             long_output,
+            open_image_dialog,
             toggle_pause,
             stop_recording,
             export_video,
@@ -681,6 +767,7 @@ pub fn run() {
         ])
         .setup(|app| {
             build_tray(app.handle())?;
+            open_paths(app.handle(), std::env::args_os().skip(1).map(PathBuf::from));
             let shortcuts = app.global_shortcut();
             for (shortcut, label) in [
                 (screenshot_shortcut(), SCREENSHOT_HOTKEY),

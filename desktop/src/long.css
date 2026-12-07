@@ -70,7 +70,7 @@ button.primary:disabled { opacity: .55; cursor: default; }
 #scroller { position: absolute; inset: 0; overflow: auto; }
 #spacer { width: 1px; height: 1px; }
 #view { position: absolute; left: 0; top: 0; cursor: crosshair; }
-button#save { padding: 0 14px; }
+button#save, button#open { padding: 0 14px; }
 
 #hint { color: #888; font-size: 11px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 

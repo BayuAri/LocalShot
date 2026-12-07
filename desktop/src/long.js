@@ -1,5 +1,6 @@
-// LocalShot long screenshot window: scroll through the stitched image, annotate it,
-// then copy or save. Annotation coordinates are image pixels.
+// LocalShot image editor: long screenshots and any image opened with Edit Image….
+// Scroll through it, annotate it, then copy or save. Annotation coordinates are image
+// pixels. Normal images fit the window; tall ones fit its width and scroll.
 //
 // Tall images are kept as bands of at most TILE rows (one big canvas or texture
 // would hit browser limits), and exported the same way: each band is rendered with
@@ -69,17 +70,22 @@ function undo() {
 
 // MARK: - Geometry
 
-/** CSS pixels per image pixel: fit the width, never above 1 image pixel per device pixel. */
+/** A tall image (a long screenshot) scrolls; anything else fits the window. */
+const isTall = () => st.h > st.w * 2.2;
+
+/** CSS pixels per image pixel: fit, never above 1 image pixel per device pixel. */
 function zoom() {
-  const avail = Math.max(100, scroller.clientWidth - PAD * 2);
-  return Math.min(1 / devicePixelRatio, avail / st.w);
+  const availW = Math.max(100, scroller.clientWidth - PAD * 2);
+  const availH = Math.max(100, scroller.clientHeight - PAD * 2);
+  const fit = isTall() ? availW / st.w : Math.min(availW / st.w, availH / st.h);
+  return Math.min(1 / devicePixelRatio, fit);
 }
 
 function view() {
   const z = zoom();
   const contentW = st.w * z;
   const ox = Math.max(PAD, (scroller.clientWidth - contentW) / 2) - scroller.scrollLeft;
-  const oy = PAD - scroller.scrollTop;
+  const oy = Math.max(PAD, (scroller.clientHeight - st.h * z) / 2) - scroller.scrollTop;
   return { z, ox, oy };
 }
 
@@ -531,6 +537,7 @@ function buildToolbar() {
   const undoBtn = document.getElementById("undo");
   undoBtn.innerHTML = svg("undo");
   undoBtn.addEventListener("click", undo);
+  document.getElementById("open").addEventListener("click", () => invoke("open_image_dialog"));
   document.getElementById("copy").addEventListener("click", () => output("copy"));
   document.getElementById("save").addEventListener("click", () => output("save"));
   refreshToolbar();
@@ -571,6 +578,7 @@ window.addEventListener("keydown", (e) => {
   if (mod && key === "z") { e.preventDefault(); undo(); return; }
   if (mod && key === "c") { e.preventDefault(); output("copy"); return; }
   if (mod && key === "s") { e.preventDefault(); output(e.shiftKey ? "quick" : "save"); return; }
+  if (mod && key === "o") { e.preventDefault(); invoke("open_image_dialog"); return; }
   if (mod) return;
   const sel = st.selected && item(st.selected);
   switch (e.key) {

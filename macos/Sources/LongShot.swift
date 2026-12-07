@@ -7,12 +7,14 @@
 // while you scroll at your own pace. Without the Accessibility permission (needed to
 // scroll for you) it starts that way.
 //
-// The result opens in a window where it can be annotated, then copied or saved.
+// The result opens in a window where it can be annotated, then copied or saved. The same
+// window edits any image file (Edit Image…, or dropped on the Dock icon or the window).
 
 import Cocoa
 import Carbon.HIToolbox
 import CoreImage
 import ScreenCaptureKit
+import UniformTypeIdentifiers
 
 /// Long screenshot hotkey.
 let longHotkey = HotkeyOption(title: "⌥⇧⌘L", keyCode: kVK_ANSI_L, modifiers: optionKey | shiftKey | cmdKey)
@@ -539,6 +541,8 @@ final class LongShotEditor: NSObject, NSWindowDelegate {
     var onClose: (LongShotEditor) -> Void = { _ in }
     var onCopy: (CGImage) -> Void = { _ in }
     var onSave: (CGImage) -> Void = { _ in }
+    var onOpen: () -> Void = {}
+    var onOpenFiles: ([URL]) -> Void = { _ in }
 
     private let window: NSWindow
     private let canvas: LongCanvasView
@@ -546,12 +550,12 @@ final class LongShotEditor: NSObject, NSWindowDelegate {
     private var toolButtons: [NSButton] = []
     private var swatches: [NSButton] = []
 
-    init(image: CGImage, scale: CGFloat) {
+    init(image: CGImage, scale: CGFloat, source: URL? = nil) {
         canvas = LongCanvasView(image: image, scale: scale)
         window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1100, height: 820),
                           styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
         super.init()
-        window.title = "Long screenshot — \(image.width) × \(image.height)"
+        window.title = source.map { "Edit — \($0.lastPathComponent)" } ?? "Long screenshot — \(image.width) × \(image.height)"
         window.isReleasedWhenClosed = false
         window.delegate = self
         window.minSize = NSSize(width: 640, height: 420)
@@ -570,9 +574,14 @@ final class LongShotEditor: NSObject, NSWindowDelegate {
     func windowWillClose(_ notification: Notification) { onClose(self) }
     func windowDidResize(_ notification: Notification) { fitWidth() }
 
+    /// A tall image (a long screenshot) fits the width and scrolls; anything else fits the window.
     private func fitWidth() {
-        let avail = scrollView.contentSize.width - 40
-        scrollView.magnification = min(1, max(0.05, avail / canvas.frame.width))
+        let size = canvas.frame.size
+        let availW = scrollView.contentSize.width - 40
+        let availH = scrollView.contentSize.height - 40
+        let tall = size.height > size.width * 2.2
+        let fit = tall ? availW / size.width : min(availW / size.width, availH / size.height)
+        scrollView.magnification = min(1, max(0.05, fit))
     }
 
     private func button(_ symbol: String, _ tip: String, _ action: Selector) -> NSButton {
@@ -611,11 +620,15 @@ final class LongShotEditor: NSObject, NSWindowDelegate {
             swatches.append(b)
             items.append(b)
         }
+        let open = NSButton(title: "Open…", target: self, action: #selector(openTapped))
+        open.bezelStyle = .rounded
+        open.toolTip = "Open another image (⌘O) · or drop images on this window"
         let undo = NSButton(image: NSImage(systemSymbolName: "arrow.uturn.backward", accessibilityDescription: "Undo") ?? NSImage(),
                             target: self, action: #selector(undoTapped))
         undo.bezelStyle = .texturedRounded
         undo.toolTip = "Undo (⌘Z)"
         items.append(undo)
+        items.append(open)
         let spacer = NSView()
         spacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
         items.append(spacer)
@@ -638,6 +651,7 @@ final class LongShotEditor: NSObject, NSWindowDelegate {
         bar.edgeInsets = NSEdgeInsets(top: 8, left: 10, bottom: 8, right: 10)
         bar.translatesAutoresizingMaskIntoConstraints = false
 
+        scrollView.contentView = CenteringClipView()
         scrollView.documentView = canvas
         scrollView.hasVerticalScroller = true
         scrollView.hasHorizontalScroller = true
@@ -676,6 +690,8 @@ final class LongShotEditor: NSObject, NSWindowDelegate {
         canvas.onChange = { [weak self] in self?.refresh() }
         canvas.onCopy = { [weak self] in self?.copyTapped() }
         canvas.onSave = { [weak self] in self?.saveTapped() }
+        canvas.onOpen = { [weak self] in self?.onOpen() }
+        canvas.onOpenFiles = { [weak self] urls in self?.onOpenFiles(urls) }
         refresh()
     }
 
@@ -697,6 +713,7 @@ final class LongShotEditor: NSObject, NSWindowDelegate {
     }
 
     @objc private func undoTapped() { canvas.undo() }
+    @objc private func openTapped() { onOpen() }
 
     @objc private func copyTapped() {
         guard let img = canvas.render() else { NSSound.beep(); return }
@@ -716,6 +733,8 @@ final class LongCanvasView: NSView, NSTextFieldDelegate {
     var onChange: () -> Void = {}
     var onCopy: () -> Void = {}
     var onSave: () -> Void = {}
+    var onOpen: () -> Void = {}
+    var onOpenFiles: ([URL]) -> Void = { _ in }
 
     private let image: CGImage
     private let scale: CGFloat
@@ -753,6 +772,25 @@ final class LongCanvasView: NSView, NSTextFieldDelegate {
         self.scale = max(scale, 1)
         super.init(frame: NSRect(x: 0, y: 0, width: CGFloat(image.width) / max(scale, 1),
                                  height: CGFloat(image.height) / max(scale, 1)))
+        registerForDraggedTypes([.fileURL])
+    }
+
+    // Images dropped on the window open in editors of their own.
+    private func droppedImages(_ info: NSDraggingInfo) -> [URL] {
+        let urls = info.draggingPasteboard.readObjects(forClasses: [NSURL.self],
+                                                       options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
+        return urls.filter { UTType(filenameExtension: $0.pathExtension)?.conforms(to: .image) ?? false }
+    }
+
+    override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
+        droppedImages(sender).isEmpty ? [] : .copy
+    }
+
+    override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        let urls = droppedImages(sender)
+        guard !urls.isEmpty else { return false }
+        onOpenFiles(urls)
+        return true
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }
@@ -1116,6 +1154,7 @@ final class LongCanvasView: NSView, NSTextFieldDelegate {
         case "z": undo(); return true
         case "c": onCopy(); return true
         case "s": onSave(); return true
+        case "o": onOpen(); return true
         default: return super.performKeyEquivalent(with: event)
         }
     }
@@ -1250,4 +1289,15 @@ func scaledShape(_ a: Annotation, anchor: CGPoint, sx: CGFloat, sy: CGFloat) -> 
         out.points = a.points.map { CGPoint(x: anchor.x + ($0.x - anchor.x) * sx, y: anchor.y + ($0.y - anchor.y) * sy) }
     }
     return out
+}
+
+/// Keeps a document smaller than the window centred instead of pinned to a corner.
+final class CenteringClipView: NSClipView {
+    override func constrainBoundsRect(_ proposedBounds: NSRect) -> NSRect {
+        var rect = super.constrainBoundsRect(proposedBounds)
+        guard let doc = documentView else { return rect }
+        if rect.width > doc.frame.width { rect.origin.x = (doc.frame.width - rect.width) / 2 }
+        if rect.height > doc.frame.height { rect.origin.y = (doc.frame.height - rect.height) / 2 }
+        return rect
+    }
 }

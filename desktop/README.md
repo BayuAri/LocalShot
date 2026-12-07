@@ -19,7 +19,7 @@ A tray app built with [Tauri 2](https://tauri.app): Rust for the system side (ho
 | `src-tauri/src/editor.rs` | Opens editor windows, serves the video to the editor over loopback HTTP, exports with ffmpeg |
 | `src-tauri/src/longshot.rs` | Long screenshots: parks the mouse, scrolls with simulated wheel events (rdev), detects when you take over, captures the area after each step |
 | `src-tauri/src/stitch.rs` | Finds how far each frame scrolled (row signatures, sticky header/footer detection) and stitches the frames; unit tests with `cargo test` |
-| `src/long.html/.js/.css` | Result window: tall image in bands, annotations, spotlight, mosaic blur, copy/save in bands |
+| `src/long.html/.js/.css` | Image editor (long screenshots and Edit Image…): image in bands, fit or fit-width, annotations, spotlight, mosaic blur, copy/save in bands, drop to open |
 | `src/longbar.html` | Control bar under the area: height so far, Cancel, Done |
 
 ### Recording pipeline
