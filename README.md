@@ -178,7 +178,7 @@ While recording:
 - **Border:** a red border marks the area on screen. It is never in the video. While paused it turns **orange and dashed**, nothing is recorded, and the video continues without a gap.
 - **Countdown:** a 3-2-1 countdown runs first. It can be turned off.
 - **Clicks:** each one shows a ring in the video, yellow for left and blue for right.
-- **Keystrokes:** shortcuts you press appear as a pill at the top of the recorded area, for example **⌘ Z** or **Ctrl + Z**. Ordinary typing stays hidden (so passwords never end up in a video) unless you turn on **Show All Typing**. LocalShot's own hotkeys are never shown.
+- **Keystrokes:** shortcuts you press appear as a pill at the bottom centre of the recorded area, for example **⌘ Z** or **Ctrl + Z**. Ordinary typing stays hidden (so passwords never end up in a video) unless you turn on **Show All Typing**. LocalShot's own hotkeys are never shown. On macOS this needs the **Accessibility** permission; if keys don't show after an update, remove LocalShot from the Accessibility list with − and add it again (LocalShot also tells you when you start recording).
 - **Sound:** computer sound and microphone are mixed into one audio track, so every player plays both.
 
 **When you stop**, the video is saved as an H.264/AAC **.mp4**:

@@ -51,12 +51,13 @@ function frame(now) {
   }
   ctx.globalAlpha = 1;
 
-  // Keystroke pill: top centre of the area, 70px down
+  // Keystroke pill: bottom centre of the area, 70px up (clear of the taskbar), always inside it
   if (keys.length && now < keysUntil) {
     const text = keys.map((k) => k.text).join("    ");
     ctx.font = `600 26px ${FONT}`;
     const w = ctx.measureText(text).width + 36, h = 52;
-    const x = area.x + area.w / 2 - w / 2, y = area.y + 70;
+    const x = area.x + area.w / 2 - w / 2;
+    const y = Math.max(area.y + 8, Math.min(area.y + area.h - 70 - h, area.y + area.h - h - 8));
     const fade = Math.min(1, (keysUntil - now) / 250);
     ctx.globalAlpha = fade;
     ctx.fillStyle = "rgba(0,0,0,0.75)";

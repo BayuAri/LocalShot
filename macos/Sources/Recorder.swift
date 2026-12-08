@@ -998,11 +998,48 @@ final class RecordingController: NSObject {
             showPermissionAlert()
             return
         }
+        guard keystrokePermissionReady() else { return }
         selection = RecordSelection { [weak self] target in
             guard let self else { return }
             self.selection = nil
             guard let target else { return }
             Task { @MainActor in await self.prepareAndStart(target) }
+        }
+    }
+
+    /// Set when you chose to record without keystrokes for the rest of this launch.
+    private static var skipKeystrokeCheck = false
+
+    /// Showing keystrokes needs Accessibility. Without it macOS silently hides key presses
+    /// from LocalShot, so say so before recording instead of producing a video without keys.
+    /// Returns false when you went to fix the permission first.
+    private func keystrokePermissionReady() -> Bool {
+        guard Settings.showKeystrokes, !AXIsProcessTrusted(), !Self.skipKeystrokeCheck else { return true }
+        let alert = NSAlert()
+        alert.messageText = "Allow LocalShot to see keystrokes"
+        alert.informativeText = """
+            Showing keystrokes in the recording needs the Accessibility permission.
+
+            Open System Settings → Privacy & Security → Accessibility and turn LocalShot on. \
+            If LocalShot is already on (for example after an update), select it, remove it with −, \
+            and add it again with +: macOS keeps the old version's permission, which no longer applies.
+            """
+        alert.addButton(withTitle: "Open Accessibility Settings")
+        alert.addButton(withTitle: "Record Without Keystrokes")
+        alert.addButton(withTitle: "Cancel")
+        NSApp.activate(ignoringOtherApps: true)
+        switch alert.runModal() {
+        case .alertFirstButtonReturn:
+            _ = AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt": true] as CFDictionary)
+            if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
+                NSWorkspace.shared.open(url)
+            }
+            return false
+        case .alertSecondButtonReturn:
+            Self.skipKeystrokeCheck = true
+            return true
+        default:
+            return false
         }
     }
 
@@ -1190,9 +1227,9 @@ final class RecordingController: NSObject {
 
         let text = keyTokens.map(\.text).joined(separator: "    ")
         let size = KeystrokeView.size(for: text)
-        // Top centre of the recorded area, clear of the menu bar and notch.
-        let frame = NSRect(x: recordArea.midX - size.width / 2, y: recordArea.maxY - 70 - size.height,
-                           width: size.width, height: size.height)
+        // Bottom centre of the recorded area, clear of the Dock; always inside the area.
+        let y = max(recordArea.minY + 8, min(recordArea.minY + 70, recordArea.maxY - size.height - 8))
+        let frame = NSRect(x: recordArea.midX - size.width / 2, y: y, width: size.width, height: size.height)
         if let w = keyWindow, let v = keyView {
             v.text = text
             w.setFrame(frame, display: true)
