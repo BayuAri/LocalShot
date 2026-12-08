@@ -135,11 +135,17 @@ fn serve(mut stream: TcpStream) -> std::io::Result<()> {
 
 // MARK: - Windows
 
-/// Opens a new editor window for `path`.
-pub fn open(app: &AppHandle, path: &Path) {
+/// Opens a new editor window for `path`. `fresh`: a recording that was just made, which
+/// the editor offers to discard.
+pub fn open(app: &AppHandle, path: &Path, fresh: bool) {
     let n = NEXT_EDITOR.fetch_add(1, Ordering::SeqCst);
     let url = media_url(path).unwrap_or_default();
-    let encoded = format!("path={}&url={}", url_encode(&path.display().to_string()), url_encode(&url));
+    let encoded = format!(
+        "path={}&url={}{}",
+        url_encode(&path.display().to_string()),
+        url_encode(&url),
+        if fresh { "&fresh=1" } else { "" }
+    );
     let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
     let app = app.clone();
     let handle = app.clone();

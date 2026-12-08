@@ -1010,7 +1010,7 @@ function resize() {
 
 async function start() {
   try {
-    const m = await invoke("get_mode");
+    var m = await invoke("get_mode", { index });
     state.record = m.mode === "record";
     state.long = m.mode === "long";
     state.sound = m.sound;
@@ -1025,6 +1025,14 @@ async function start() {
   await img.decode();
   state.img = img;
   resize();
+  // Recording / long screenshot: start with the last area chosen on this screen.
+  const last = m && m.last;
+  if ((state.record || state.long) && last && last.w > 0 && last.h > 0) {
+    const k = state.scale;
+    state.sel = { x: last.x / k, y: last.y / k, w: last.w / k, h: last.h / k };
+    positionToolbar();
+    render();
+  }
   window.focus();
 }
 

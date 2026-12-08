@@ -13,6 +13,7 @@ const invoke = T.core.invoke;
 const params = new URLSearchParams(location.hash.slice(1));
 const source = params.get("path") || "";
 const mediaUrl = params.get("url") || "";
+const fresh = params.get("fresh") === "1";
 
 const video = document.getElementById("video");
 const canvas = document.getElementById("canvas");
@@ -714,6 +715,16 @@ function buildToolbar() {
   });
   playBtn.addEventListener("click", togglePlay);
   exportBtn.addEventListener("click", exportVideo);
+  const discardBtn = document.getElementById("discard");
+  discardBtn.hidden = !fresh;
+  discardBtn.addEventListener("click", async () => {
+    video.pause();
+    try {
+      await invoke("discard_video", { path: source });
+    } catch (err) {
+      console.error(err);
+    }
+  });
   refreshToolbar();
 }
 

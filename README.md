@@ -123,7 +123,7 @@ Captures more than fits on the screen: LocalShot scrolls the area for you and st
 | Action | macOS | Windows & Linux |
 |---|---|---|
 | Start | **⌥⇧⌘L**, or menu bar → Long Screenshot. Or take a normal screenshot and press the **long-page** button on its toolbar | **Ctrl+Shift+Alt+L**, or tray → Long Screenshot. Or the **long-page** button on the screenshot toolbar |
-| Choose the area | Drag over the part that scrolls (the page, not the browser's address bar), then **Capture** or **Return**. A click without dragging takes the whole screen | Same (**Enter**) |
+| Choose the area | Drag over the part that scrolls (the page, not the browser's address bar), then **Capture** or **Return**. A click without dragging takes the whole screen. The last area is remembered and offered again | Same (**Enter**) |
 | Scrolling | LocalShot puts the mouse in the middle of the area and scrolls until the end of the page. The size so far is shown on the bar under the area | Same |
 | Take over | Move the mouse, scroll or press a key and scrolling is yours: scroll at your own pace (up and back down is fine) and LocalShot keeps adding what's new | Same |
 | Finish | **Done** or **Esc**. It also stops by itself at the end of the page | Same (or press the hotkey again) |
@@ -168,26 +168,26 @@ Drawing and moving work like Miro or Figma:
 | Action | macOS | Windows & Linux |
 |---|---|---|
 | Start | **⌥⇧⌘2** (changeable), or menu bar → Record Screen | **Ctrl+Shift+Alt+2**, or tray → Record Screen |
-| Choose what to record | Drag an area, then adjust it with the handles or drag inside it to move it. Press **Record** or **Return**. **Click without dragging** = full screen | Same (**Enter** to start) |
+| Choose what to record | Drag an area, then adjust it with the handles or drag inside it to move it. Press **Record** or **Return**. **Click without dragging** = full screen. **The last area is remembered**: next time it's already selected on the same screen, so **Return** records it again | Same (**Enter** to start) |
 | Sound | Speaker and microphone buttons on the bar | Same |
-| Pause / resume | **⏸** next to the menu-bar timer, or **⌥⇧⌘P** | **⏸** on the floating control bar, tray → Pause, or **Ctrl+Shift+Alt+P** |
-| Stop | Click the red **■ 0:12** timer in the menu bar, press the start hotkey again, or click the Dock icon | **■** on the control bar, tray → Stop Recording, or **Ctrl+Shift+Alt+2** again |
+| Pause / resume | **⏸ / ▶** on the floating control bar under the area, **⏸** next to the menu-bar timer, or **⌥⇧⌘P** | **⏸ / ▶** on the floating control bar, tray → Pause, or **Ctrl+Shift+Alt+P** |
+| Stop | **■** on the control bar, the red **■ 0:12** timer in the menu bar, the start hotkey again, or the Dock icon | **■** on the control bar, tray → Stop Recording, or **Ctrl+Shift+Alt+2** again |
 
 While recording:
 
-- **Border:** a red border marks the area on screen. It is never in the video. While paused it turns **orange and dashed**, nothing is recorded, and the video continues without a gap.
+- **Border and control bar:** a red border marks the area on screen, already during the countdown. A small bar under the area shows the time with pause/resume and stop (drag it aside if it's in the way). Neither is ever in the video. While paused it turns **orange and dashed**, nothing is recorded, and the video continues without a gap.
 - **Countdown:** a 3-2-1 countdown runs first. It can be turned off.
 - **Clicks:** each one shows a ring in the video, yellow for left and blue for right.
-- **Keystrokes:** shortcuts you press appear as a pill at the bottom centre of the recorded area, for example **⌘ Z** or **Ctrl + Z**. Ordinary typing stays hidden (so passwords never end up in a video) unless you turn on **Show All Typing**. LocalShot's own hotkeys are never shown. On macOS this needs the **Accessibility** permission; if keys don't show after an update, remove LocalShot from the Accessibility list with − and add it again (LocalShot also tells you when you start recording).
+- **Keystrokes:** shortcuts you press appear as a pill at the bottom centre of the recorded area, for example **⌘ Z**, **⌃ C**, **⌥ ⌫** or **Ctrl + Z**, including shortcuts that another app or the system takes for itself. Ordinary typing stays hidden (so passwords never end up in a video) unless you turn on **Show All Typing**. LocalShot's own hotkeys are never shown. On macOS this needs the **Accessibility** permission; if keys don't show after an update, remove LocalShot from the Accessibility list with − and add it again (LocalShot also tells you when you start recording).
 - **Sound:** computer sound and microphone are mixed into one audio track, so every player plays both.
 
 **When you stop**, the video is saved as an H.264/AAC **.mp4**:
 
 | | Saved to | Then |
 |---|---|---|
-| macOS | `~/Pictures/LocalShot` | Copied to the clipboard (⌘V pastes the file into Finder, Slack or Mail) and opened in the **video editor** |
-| Windows | `Videos\LocalShot` | Opened in the **video editor** (or shown in File Explorer) |
-| Linux | `~/Videos/LocalShot` | Opened in the **video editor** (or shown in the file manager) |
+| macOS | `~/Pictures/LocalShot` | Copied to the clipboard (⌘V pastes the file into Finder, Slack or Mail) and opened in the **video editor**. A take you don't want: **Discard** in the editor moves it to the Trash |
+| Windows | `Videos\LocalShot` | Opened in the **video editor** (or shown in File Explorer). **Discard** in the editor moves an unwanted take to the Recycle Bin |
+| Linux | `~/Videos/LocalShot` | Opened in the **video editor** (or shown in the file manager). **Discard** moves it to the Trash |
 
 **Recording Options** (menu bar on macOS, tray on Windows/Linux): Record Computer Sound, Record Microphone, Highlight Clicks, Show Keystrokes, Show All Typing, 3-2-1 Countdown, and 30 or 60 fps. Also Open Editor After Recording, and on macOS Show in Finder When Done and the recording hotkey.
 

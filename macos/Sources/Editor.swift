@@ -183,8 +183,12 @@ final class VideoEditor: NSObject, NSWindowDelegate {
     private var swatches: [NSButton] = []
     private var timeObserver: Any?
 
-    init(url: URL) {
+    /// A recording that was just made: the editor offers to discard it.
+    private let fresh: Bool
+
+    init(url: URL, fresh: Bool = false) {
         sourceURL = url
+        self.fresh = fresh
         asset = AVURLAsset(url: url)
         player = AVPlayer(playerItem: AVPlayerItem(asset: asset))
         super.init()
@@ -275,6 +279,12 @@ final class VideoEditor: NSObject, NSWindowDelegate {
         spinner.controlSize = .small
         spinner.isDisplayedWhenStopped = false
         toolbarViews.append(spinner)
+        if fresh {
+            let discard = NSButton(title: "Discard", target: self, action: #selector(discardTapped))
+            discard.contentTintColor = .systemRed
+            discard.toolTip = "Throw this recording away (moves it to the Trash)"
+            toolbarViews.append(discard)
+        }
         exportButton = NSButton(title: "Export MP4", target: self, action: #selector(exportTapped))
         exportButton.bezelColor = .controlAccentColor
         exportButton.keyEquivalent = "e"
@@ -615,6 +625,36 @@ final class VideoEditor: NSObject, NSWindowDelegate {
         } else {
             NSApp.activate(ignoringOtherApps: true)
             a.runModal()
+        }
+    }
+
+    /// Close the editor and move the recording to the Trash, after asking.
+    @objc private func discardTapped() {
+        player.pause()
+        let a = NSAlert()
+        a.alertStyle = .warning
+        a.messageText = "Discard this recording?"
+        a.informativeText = "\"\(sourceURL.lastPathComponent)\" will be moved to the Trash."
+        a.addButton(withTitle: "Discard")
+        a.addButton(withTitle: "Keep")
+        a.buttons.first?.hasDestructiveAction = true
+        a.beginSheetModal(for: window) { [weak self] response in
+            MainActor.assumeIsolated { self?.discardConfirmed(response) }
+        }
+    }
+
+    private func discardConfirmed(_ response: NSApplication.ModalResponse) {
+        do {
+            guard response == .alertFirstButtonReturn else { return }
+            let url = sourceURL
+            player.replaceCurrentItem(with: nil)    // let go of the file
+            window.close()
+            try FileManager.default.trashItem(at: url, resultingItemURL: nil)
+        } catch {
+            let e = NSAlert()
+            e.messageText = "Couldn't discard the recording"
+            e.informativeText = error.localizedDescription
+            e.runModal()
         }
     }
 

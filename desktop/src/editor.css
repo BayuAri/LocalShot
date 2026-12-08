@@ -96,3 +96,8 @@ button.primary:disabled { opacity: .55; cursor: default; }
   line-height: 1.2;
   min-width: 160px;
 }
+
+#discard { color: #ff6b61; }
+#discard:hover { background: rgba(255, 59, 48, 0.18); }
+#discard[hidden] { display: none; }
+#discard { padding: 0 14px; }

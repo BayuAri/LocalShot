@@ -95,6 +95,31 @@ enum RecordingError: LocalizedError {
 
 typealias RecordTarget = (screen: NSScreen, rect: NSRect?)
 
+func displayID(of screen: NSScreen) -> UInt32? {
+    (screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value
+}
+
+/// The last area chosen for a recording or long screenshot, offered again next time
+/// (like the macOS screen recorder). Full-screen choices forget it.
+enum LastArea {
+    private static func key(_ p: SelectionPurpose) -> String { p == .long ? "lastLongArea" : "lastRecordArea" }
+
+    static func get(_ p: SelectionPurpose) -> (display: UInt32, rect: NSRect)? {
+        guard let d = UserDefaults.standard.dictionary(forKey: key(p)),
+              let display = d["display"] as? Int, let rect = d["rect"] as? String else { return nil }
+        let r = NSRectFromString(rect)
+        return r.width >= 20 && r.height >= 20 ? (UInt32(display), r) : nil
+    }
+
+    static func set(_ p: SelectionPurpose, _ target: RecordTarget) {
+        guard let rect = target.rect, let id = displayID(of: target.screen) else {
+            UserDefaults.standard.removeObject(forKey: key(p))
+            return
+        }
+        UserDefaults.standard.set(["display": Int(id), "rect": NSStringFromRect(rect)], forKey: key(p))
+    }
+}
+
 /// What an area is being chosen for: a screen recording or a long (scrolling) screenshot.
 enum SelectionPurpose {
     case record, long
@@ -109,8 +134,11 @@ final class RecordSelection {
     private let completion: (RecordTarget?) -> Void
     private var ended = false
 
+    private let purpose: SelectionPurpose
+
     init(purpose: SelectionPurpose = .record, completion: @escaping (RecordTarget?) -> Void) {
         self.completion = completion
+        self.purpose = purpose
         for screen in NSScreen.screens {
             let w = OverlayWindow(contentRect: screen.frame, styleMask: .borderless,
                                   backing: .buffered, defer: false)
@@ -130,7 +158,14 @@ final class RecordSelection {
         NSApp.activate(ignoringOtherApps: true)
         windows.forEach { $0.orderFrontRegardless() }
         let mouse = NSEvent.mouseLocation
-        let i = windows.firstIndex { $0.frame.contains(mouse) } ?? 0
+        var i = windows.firstIndex { $0.frame.contains(mouse) } ?? 0
+        // Start with the last area, on the screen it was on.
+        if let last = LastArea.get(purpose),
+           let j = views.indices.first(where: { displayID(of: NSScreen.screens[$0]) == last.display }),
+           views[j].bounds.contains(last.rect) {
+            views[j].preselect(last.rect)
+            i = j
+        }
         if windows.indices.contains(i) {
             windows[i].makeKeyAndOrderFront(nil)
             windows[i].makeFirstResponder(views[i])
@@ -144,6 +179,7 @@ final class RecordSelection {
     func end(_ result: RecordTarget?) {
         guard !ended else { return }
         ended = true
+        if let result { LastArea.set(purpose, result) }
         windows.forEach { $0.orderOut(nil) }
         let done = completion
         DispatchQueue.main.async { done(result) }
@@ -187,6 +223,13 @@ final class RecordSelectView: NSView {
     func clearSelection() {
         selection = nil
         bar.isHidden = true
+        needsDisplay = true
+    }
+
+    /// Show `rect` as the current area, ready to record, move or resize.
+    func preselect(_ rect: NSRect) {
+        selection = rect.integral
+        positionBar()
         needsDisplay = true
     }
 
@@ -579,7 +622,8 @@ func keyToken(for event: NSEvent, includeTyping: Bool) -> KeyToken? {
     if flags.contains(.option) { mods += "⌥" }
     if flags.contains(.shift) { mods += "⇧" }
     if flags.contains(.command) { mods += "⌘" }
-    let isShortcut = flags.contains(.command) || flags.contains(.control)
+    // ⌘, ⌃ and ⌥ combinations are shortcuts (⇧ alone is just typing capitals).
+    let isShortcut = flags.contains(.command) || flags.contains(.control) || flags.contains(.option)
     let prefix = mods.isEmpty ? "" : mods + " "
 
     let special: [Int: String] = [
@@ -609,6 +653,70 @@ func keyToken(for event: NSEvent, includeTyping: Bool) -> KeyToken? {
     }
     guard includeTyping, let typed = event.characters, !typed.isEmpty else { return nil }
     return KeyToken(text: typed, isTyping: true)
+}
+
+/// LocalShot's own hotkeys are never shown in the keystroke pill.
+@MainActor
+func isLocalShotHotkey(_ event: NSEvent) -> Bool {
+    let f = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+    var m = 0
+    if f.contains(.command) { m |= cmdKey }
+    if f.contains(.shift) { m |= shiftKey }
+    if f.contains(.option) { m |= optionKey }
+    if f.contains(.control) { m |= controlKey }
+    let ours = [hotkeyOptions[Settings.hotkeyIndex], recordHotkeyOptions[Settings.recordHotkeyIndex],
+                pauseHotkey, longHotkey]
+    return ours.contains { $0.keyCode == Int(event.keyCode) && $0.modifiers == m }
+}
+
+/// Watches key presses system-wide with a listen-only event tap. Unlike a global
+/// NSEvent monitor it also sees shortcuts another app or macOS takes for itself
+/// (window managers, ⌃ arrows, app hotkeys), so the pill shows them too.
+@MainActor
+final class KeyTap {
+    fileprivate var tap: CFMachPort?
+    private var source: CFRunLoopSource?
+    fileprivate let handler: (NSEvent) -> Void
+
+    init?(handler: @escaping (NSEvent) -> Void) {
+        self.handler = handler
+        let mask = CGEventMask(1 << CGEventType.keyDown.rawValue)
+        let me = Unmanaged.passUnretained(self).toOpaque()
+        guard let tap = CGEvent.tapCreate(tap: .cgSessionEventTap, place: .headInsertEventTap,
+                                          options: .listenOnly, eventsOfInterest: mask,
+                                          callback: keyTapCallback, userInfo: me)
+        else { return nil }
+        self.tap = tap
+        let source = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, tap, 0)
+        CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
+        self.source = source
+        CGEvent.tapEnable(tap: tap, enable: true)
+    }
+
+    func stop() {
+        if let tap {
+            CGEvent.tapEnable(tap: tap, enable: false)
+            CFMachPortInvalidate(tap)
+        }
+        if let source { CFRunLoopRemoveSource(CFRunLoopGetMain(), source, .commonModes) }
+        tap = nil
+        source = nil
+    }
+}
+
+private func keyTapCallback(proxy: CGEventTapProxy, type: CGEventType, event: CGEvent,
+                            refcon: UnsafeMutableRawPointer?) -> Unmanaged<CGEvent>? {
+    guard let refcon else { return Unmanaged.passUnretained(event) }
+    // The tap's run loop source is on the main run loop.
+    MainActor.assumeIsolated {
+        let me = Unmanaged<KeyTap>.fromOpaque(refcon).takeUnretainedValue()
+        if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
+            if let t = me.tap { CGEvent.tapEnable(tap: t, enable: true) }
+        } else if type == .keyDown, let ns = NSEvent(cgEvent: event) {
+            me.handler(ns)
+        }
+    }
+    return Unmanaged.passUnretained(event)
 }
 
 final class CountdownView: NSView {
@@ -870,6 +978,7 @@ final class RecordingController: NSObject {
     private var startDate = Date()
     private var tickTask: Task<Void, Never>?
     private var monitors: [Any] = []
+    private var keyTap: KeyTap?
     private var recordArea = NSRect.zero
     private var keyWindow: NSWindow?
     private var keyView: KeystrokeView?
@@ -1049,6 +1158,8 @@ final class RecordingController: NSObject {
         if useMic {
             useMic = await AVCaptureDevice.requestAccess(for: .audio)
         }
+        // The border is up during the countdown, so you can see what will be recorded.
+        showOutline(for: target)
         if Settings.recordCountdown {
             await runCountdown(on: target)
         }
@@ -1057,6 +1168,7 @@ final class RecordingController: NSObject {
         } catch {
             outline?.orderOut(nil)
             outline = nil
+            hideControlBar()
             showAlert("Couldn't start recording", error.localizedDescription)
         }
         isPreparing = false
@@ -1066,6 +1178,99 @@ final class RecordingController: NSObject {
         let sf = t.screen.frame
         guard let r = t.rect else { return sf }
         return NSRect(x: sf.minX + r.minX, y: sf.maxY - r.maxY, width: r.width, height: r.height)
+    }
+
+    @discardableResult
+    private func showOutline(for target: RecordTarget) -> NSWindow {
+        recordArea = globalRect(target)
+        if let outline { return outline }
+        let borderFrame = recordArea.insetBy(dx: -6, dy: -6).intersection(target.screen.frame)
+        let border = makeClickThroughWindow(frame: borderFrame, view: OutlineView())
+        border.level = NSWindow.Level(rawValue: NSWindow.Level.screenSaver.rawValue + 1)
+        outline = border
+        return border
+    }
+
+    // MARK: On-screen control bar (not recorded)
+
+    private var controlBar: NSPanel?
+    private var barTime: NSTextField?
+    private var barPause: NSButton?
+
+    private func showControlBar(for target: RecordTarget) {
+        let screen = target.screen
+        let area = recordArea
+        let size = NSSize(width: 186, height: 40)
+        let visible = screen.visibleFrame
+        var origin = CGPoint(x: area.midX - size.width / 2, y: area.minY - size.height - 14)
+        if origin.y < visible.minY { origin.y = area.maxY + 14 }
+        if origin.y + size.height > visible.maxY { origin.y = max(visible.minY + 16, area.minY + 16) }
+        origin.x = min(max(screen.frame.minX + 4, origin.x), screen.frame.maxX - size.width - 4)
+
+        let panel = NSPanel(contentRect: NSRect(origin: origin, size: size),
+                            styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        panel.level = NSWindow.Level(rawValue: NSWindow.Level.screenSaver.rawValue + 1)
+        panel.isOpaque = false
+        panel.backgroundColor = .clear
+        panel.hasShadow = true
+        panel.isMovableByWindowBackground = true
+        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        panel.isReleasedWhenClosed = false
+
+        let fx = NSVisualEffectView(frame: NSRect(origin: .zero, size: size))
+        fx.appearance = NSAppearance(named: .darkAqua)
+        fx.material = .hudWindow
+        fx.blendingMode = .behindWindow
+        fx.state = .active
+        fx.wantsLayer = true
+        fx.layer?.cornerRadius = 11
+        fx.layer?.masksToBounds = true
+
+        let dot = NSView()
+        dot.wantsLayer = true
+        dot.layer?.backgroundColor = NSColor.systemRed.cgColor
+        dot.layer?.cornerRadius = 5
+        dot.translatesAutoresizingMaskIntoConstraints = false
+        dot.widthAnchor.constraint(equalToConstant: 10).isActive = true
+        dot.heightAnchor.constraint(equalToConstant: 10).isActive = true
+        let time = NSTextField(labelWithString: "0:00")
+        time.font = .monospacedDigitSystemFont(ofSize: 13, weight: .semibold)
+        time.textColor = .white
+        time.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        func barButton(_ symbol: String, _ tip: String, _ action: Selector) -> NSButton {
+            let b = NSButton(image: NSImage(systemSymbolName: symbol, accessibilityDescription: tip) ?? NSImage(),
+                             target: self, action: action)
+            b.isBordered = false
+            b.contentTintColor = .white
+            b.toolTip = tip
+            b.translatesAutoresizingMaskIntoConstraints = false
+            b.widthAnchor.constraint(equalToConstant: 30).isActive = true
+            b.heightAnchor.constraint(equalToConstant: 28).isActive = true
+            return b
+        }
+        let pause = barButton("pause.fill", "Pause (\(pauseHotkey.title))", #selector(togglePause))
+        let stop = barButton("stop.fill", "Stop and save", #selector(stopTapped))
+        stop.contentTintColor = .systemRed
+        let stack = NSStackView(views: [dot, time, pause, stop])
+        stack.orientation = .horizontal
+        stack.alignment = .centerY
+        stack.spacing = 8
+        stack.edgeInsets = NSEdgeInsets(top: 0, left: 14, bottom: 0, right: 8)
+        stack.frame = fx.bounds
+        stack.autoresizingMask = [.width, .height]
+        fx.addSubview(stack)
+        panel.contentView = fx
+        panel.orderFrontRegardless()
+        controlBar = panel
+        barTime = time
+        barPause = pause
+    }
+
+    private func hideControlBar() {
+        controlBar?.orderOut(nil)
+        controlBar = nil
+        barTime = nil
+        barPause = nil
     }
 
     private func runCountdown(on target: RecordTarget) async {
@@ -1082,15 +1287,14 @@ final class RecordingController: NSObject {
     }
 
     private func start(_ target: RecordTarget, microphone: Bool) async throws {
-        // Show the border first so it can be left out of the video by its window ID.
-        recordArea = globalRect(target)
-        let borderFrame = recordArea.insetBy(dx: -6, dy: -6).intersection(target.screen.frame)
-        let border = makeClickThroughWindow(frame: borderFrame, view: OutlineView())
-        border.level = NSWindow.Level(rawValue: NSWindow.Level.screenSaver.rawValue + 1)
-        outline = border
+        // The border and control bar are shown first so they can be left out of the video
+        // by their window IDs.
+        let border = showOutline(for: target)
+        showControlBar(for: target)
 
         var content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
         let borderID = CGWindowID(border.windowNumber)
+        let barID = controlBar.map { CGWindowID($0.windowNumber) }
         if !content.windows.contains(where: { $0.windowID == borderID }) {
             // A brand-new window can take a moment to be listed.
             try? await Task.sleep(nanoseconds: 200_000_000)
@@ -1103,7 +1307,7 @@ final class RecordingController: NSObject {
 
         // Capture everything on the display, including LocalShot's click rings and
         // keystroke pill, but not the red border.
-        let hidden = content.windows.filter { $0.windowID == borderID }
+        let hidden = content.windows.filter { $0.windowID == borderID || $0.windowID == barID }
         let filter = SCContentFilter(display: display, excludingWindows: hidden)
 
         // Output size in pixels: even numbers (H.264 needs them), at most 4K.
@@ -1183,11 +1387,17 @@ final class RecordingController: NSObject {
                 _ = AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt": true] as CFDictionary)
             }
             let typing = Settings.showAllTyping
-            if let m = NSEvent.addGlobalMonitorForEvents(matching: .keyDown, handler: { [weak self] event in
-                guard !event.isARepeat, let token = keyToken(for: event, includeTyping: typing) else { return }
-                MainActor.assumeIsolated { self?.showKey(token) }
+            let handle: @MainActor (NSEvent) -> Void = { [weak self] event in
+                guard !event.isARepeat, !isLocalShotHotkey(event),
+                      let token = keyToken(for: event, includeTyping: typing) else { return }
+                self?.showKey(token)
+            }
+            if let tap = KeyTap(handler: handle) {
+                keyTap = tap
+            } else if let m = NSEvent.addGlobalMonitorForEvents(matching: .keyDown, handler: { event in
+                MainActor.assumeIsolated { handle(event) }
             }) {
-                monitors.append(m)
+                monitors.append(m)      // no event tap allowed: fall back to a global monitor
             }
         }
     }
@@ -1195,6 +1405,8 @@ final class RecordingController: NSObject {
     private func stopOverlays() {
         for m in monitors { NSEvent.removeMonitor(m) }
         monitors.removeAll()
+        keyTap?.stop()
+        keyTap = nil
         keyWindow?.orderOut(nil)
         keyWindow = nil
         keyView = nil
@@ -1283,9 +1495,14 @@ final class RecordingController: NSObject {
         let s = Int(elapsed)
         button.title = String(format: " %d:%02d", s / 60, s % 60)
         button.contentTintColor = isPaused ? .systemOrange : .systemRed
+        barTime?.stringValue = String(format: "%d:%02d", s / 60, s % 60) + (isPaused ? "  Paused" : "")
+        barTime?.textColor = isPaused ? .systemOrange : .white
     }
 
     private func updatePauseItem() {
+        barPause?.image = NSImage(systemSymbolName: isPaused ? "play.fill" : "pause.fill",
+                                  accessibilityDescription: isPaused ? "Resume" : "Pause")
+        barPause?.toolTip = isPaused ? "Resume (\(pauseHotkey.title))" : "Pause (\(pauseHotkey.title))"
         guard let button = pauseItem?.button else { return }
         let symbol = isPaused ? "play.circle.fill" : "pause.circle.fill"
         let img = NSImage(systemSymbolName: symbol, accessibilityDescription: isPaused ? "Resume" : "Pause")
@@ -1308,6 +1525,7 @@ final class RecordingController: NSObject {
         self.writer = nil
         outline?.orderOut(nil)
         outline = nil
+        hideControlBar()
         stopOverlays()
         tickTask?.cancel()
         tickTask = nil

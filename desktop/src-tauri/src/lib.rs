@@ -223,14 +223,34 @@ fn get_capture(index: usize, state: State<'_, AppState>) -> Result<Response, Str
 }
 
 #[tauri::command]
-fn get_mode(app: AppHandle, state: State<'_, AppState>) -> serde_json::Value {
+fn get_mode(app: AppHandle, state: State<'_, AppState>, index: Option<usize>) -> serde_json::Value {
     let s = recorder::load_settings(&app);
-    let mode = match *state.mode.lock().unwrap() {
+    let current = *state.mode.lock().unwrap();
+    let mode = match current {
         Mode::Record => "record",
         Mode::Long => "long",
         Mode::Screenshot => "screenshot",
     };
-    serde_json::json!({ "mode": mode, "sound": s.sound, "mic": s.mic })
+    // Offer the last area again (like the macOS screen recorder) on the screen it was on.
+    let last = match current {
+        Mode::Record => s.last_record,
+        Mode::Long => s.last_long,
+        Mode::Screenshot => None,
+    };
+    let monitor = index.and_then(|i| state.captures.lock().unwrap().get(i).map(|c| c.monitor));
+    let last = match (last, monitor) {
+        (Some(a), Some(m)) if a.on(&m) => Some(serde_json::json!({ "x": a.x, "y": a.y, "w": a.w, "h": a.h })),
+        _ => None,
+    };
+    serde_json::json!({ "mode": mode, "sound": s.sound, "mic": s.mic, "last": last })
+}
+
+/// Remember the area for next time (a full-screen choice forgets it).
+fn remember_area(app: &AppHandle, area: &Area, long: bool) {
+    let mut s = recorder::load_settings(app);
+    let last = recorder::LastArea::of(area);
+    if long { s.last_long = last } else { s.last_record = last }
+    recorder::save_settings(app, &s);
 }
 
 #[tauri::command]
@@ -261,6 +281,7 @@ async fn start_recording(app: AppHandle, index: usize, x: i32, y: i32, w: u32, h
     } else {
         Area { monitor, x, y, w, h, full: false }
     };
+    remember_area(&app, &area, false);
     recorder::start(&app, area).map_err(|e| {
         show_error(&app, "Couldn't start recording", &e);
         e
@@ -281,10 +302,48 @@ async fn start_long(app: AppHandle, index: usize, x: i32, y: i32, w: u32, h: u32
     } else {
         Area { monitor, x, y, w, h, full: false }
     };
+    remember_area(&app, &area, true);
     longshot::start(&app, area).map_err(|e| {
         show_error(&app, "Long screenshot", &e);
         e
     })
+}
+
+/// Discard button of the video editor: after a confirmation, close the editor and move
+/// the recording to the Trash / Recycle Bin.
+#[tauri::command]
+async fn discard_video(app: AppHandle, window: tauri::WebviewWindow, path: String) -> Result<bool, String> {
+    use tauri_plugin_dialog::{MessageDialogButtons, MessageDialogKind};
+    let path = PathBuf::from(path);
+    let is_video = path.extension().and_then(|e| e.to_str()).map(|e| e.eq_ignore_ascii_case("mp4")).unwrap_or(false);
+    if !is_video || !path.is_file() {
+        return Err("This recording can't be discarded.".into());
+    }
+    let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+    let dialog = app.clone();
+    let sure = tauri::async_runtime::spawn_blocking(move || {
+        dialog
+            .dialog()
+            .message(format!("\"{name}\" will be moved to the {}.", if cfg!(windows) { "Recycle Bin" } else { "Trash" }))
+            .title("Discard this recording?")
+            .kind(MessageDialogKind::Warning)
+            .buttons(MessageDialogButtons::OkCancelCustom("Discard".into(), "Keep".into()))
+            .blocking_show()
+    })
+    .await
+    .map_err(|e| e.to_string())?;
+    if !sure {
+        return Ok(false);
+    }
+    let _ = window.close();
+    // Give the player a moment to let go of the file (Windows won't move open files).
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(600));
+        if let Err(e) = trash::delete(&path) {
+            show_error(&app, "Couldn't discard the recording", &e.to_string());
+        }
+    });
+    Ok(true)
 }
 
 #[tauri::command]
@@ -456,7 +515,7 @@ fn open_paths(app: &AppHandle, paths: impl Iterator<Item = PathBuf>) {
                 show_error(app, "Edit image", &e);
             }
         } else if ["mp4", "mov", "m4v", "webm", "mkv"].contains(&ext.as_str()) {
-            editor::open(app, &p);
+            editor::open(app, &p, false);
         }
     }
 }
@@ -534,7 +593,7 @@ pub(crate) fn update_tray_timer(app: &AppHandle, secs: u64, paused: bool) {
 
 pub(crate) fn recording_saved(app: &AppHandle, path: &Path) {
     if recorder::load_settings(app).open_editor {
-        editor::open(app, path);
+        editor::open(app, path, true);
     } else {
         let _ = app.opener().reveal_item_in_dir(path);
     }
@@ -570,7 +629,7 @@ fn choose_video_to_edit(app: &AppHandle) {
             .blocking_pick_file()
             .and_then(|p| p.into_path().ok());
         if let Some(path) = picked {
-            editor::open(&app, &path);
+            editor::open(&app, &path, false);
         }
     });
 }
@@ -759,6 +818,7 @@ pub fn run() {
             get_long_image,
             long_tile,
             long_output,
+            discard_video,
             open_image_dialog,
             toggle_pause,
             stop_recording,

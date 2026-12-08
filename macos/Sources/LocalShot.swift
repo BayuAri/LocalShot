@@ -1607,7 +1607,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         recording.showAlert = { [weak self] title, text in self?.alert(title, text) }
         recording.showPermissionAlert = { [weak self] in self?.showPermissionAlert() }
         recording.onHotkeyChange = { [weak self] opt in self?.hotKey.register(id: 2, opt) }
-        recording.openEditor = { [weak self] url in self?.openEditor(url) }
+        recording.openEditor = { [weak self] url in self?.openEditor(url, fresh: true) }
 
         hotKey.register(id: 1, hotkeyOptions[Settings.hotkeyIndex])
         hotKey.register(id: 2, recordHotkeyOptions[Settings.recordHotkeyIndex])
@@ -1680,8 +1680,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     // MARK: Video editor
 
-    func openEditor(_ url: URL) {
-        let editor = VideoEditor(url: url)
+    /// `fresh`: a recording that was just made, which the editor offers to discard.
+    func openEditor(_ url: URL, fresh: Bool = false) {
+        let editor = VideoEditor(url: url, fresh: fresh)
         editor.onClose = { [weak self] closed in
             self?.editors.removeAll { $0 === closed }
         }

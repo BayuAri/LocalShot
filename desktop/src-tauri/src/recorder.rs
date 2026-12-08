@@ -32,11 +32,41 @@ pub struct Settings {
     pub countdown: bool,
     pub fps: u32,
     pub open_editor: bool,
+    /// The last area chosen for a recording / a long screenshot, offered again next time.
+    pub last_record: Option<LastArea>,
+    pub last_long: Option<LastArea>,
+}
+
+/// An area (physical pixels, relative to its monitor) and the monitor it was on.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq)]
+pub struct LastArea {
+    pub mx: i32,
+    pub my: i32,
+    pub mw: u32,
+    pub mh: u32,
+    pub x: i32,
+    pub y: i32,
+    pub w: u32,
+    pub h: u32,
+}
+
+impl LastArea {
+    pub fn of(area: &Area) -> Option<LastArea> {
+        let m = area.monitor;
+        (!area.full).then_some(LastArea { mx: m.x, my: m.y, mw: m.w, mh: m.h, x: area.x, y: area.y, w: area.w, h: area.h })
+    }
+
+    pub fn on(&self, m: &Monitor) -> bool {
+        self.mx == m.x && self.my == m.y && self.mw == m.w && self.mh == m.h
+    }
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { sound: true, mic: true, clicks: true, keys: true, all_typing: false, countdown: true, fps: 30, open_editor: true }
+        Settings {
+            sound: true, mic: true, clicks: true, keys: true, all_typing: false, countdown: true, fps: 30,
+            open_editor: true, last_record: None, last_long: None,
+        }
     }
 }
 
