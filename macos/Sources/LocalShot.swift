@@ -915,6 +915,10 @@ final class OverlayView: NSView, NSTextFieldDelegate {
 
     private func buildToolbar() {
         var items: [NSView] = []
+        // Long screenshot first, apart from Copy/Save so it isn't clicked by accident.
+        items.append(iconButton("arrow.down.doc", fallback: "Long", tip: "Long screenshot: scroll this area and stitch it",
+                                action: #selector(longTapped)))
+        items.append(separator())
         moveButton = iconButton("cursorarrow", fallback: "Move", tip: "Move / select annotations (V)",
                                 action: #selector(moveTapped))
         items.append(moveButton)
@@ -948,8 +952,6 @@ final class OverlayView: NSView, NSTextFieldDelegate {
         }
         items.append(separator())
         items.append(iconButton("arrow.uturn.backward", fallback: "Undo", tip: "Undo (⌘Z)", action: #selector(undoTapped)))
-        items.append(iconButton("arrow.down.doc", fallback: "Long", tip: "Long screenshot: scroll this area and stitch it",
-                                action: #selector(longTapped)))
         items.append(iconButton("doc.on.doc", fallback: "Copy", tip: "Copy (⌘C or Return)", action: #selector(copyTapped)))
         items.append(iconButton("square.and.arrow.down", fallback: "Save", tip: "Save (⌘S)", action: #selector(saveTapped)))
         items.append(iconButton("xmark", fallback: "✕", tip: "Close (Esc)", action: #selector(closeTapped)))

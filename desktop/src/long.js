@@ -24,8 +24,9 @@ const TOOLS = [
   ["move", "move", "Move (V)"], ["arrow", "arrow", "Arrow (A)"], ["line", "line", "Line (L)"],
   ["rect", "rect", "Box (R)"], ["pen", "pen", "Pen (P)"], ["marker", "marker", "Marker (M)"],
   ["text", "text", "Text (T)"], ["spotlight", "spotlight", "Spotlight (S)"], ["blur", "blur", "Blur (B)"],
+  ["crop", "crop", "Crop (C): drag the part to keep, then Enter"],
 ];
-const SHORTCUTS = { v: "move", a: "arrow", l: "line", r: "rect", p: "pen", m: "marker", t: "text", s: "spotlight", b: "blur" };
+const SHORTCUTS = { v: "move", a: "arrow", l: "line", r: "rect", p: "pen", m: "marker", t: "text", s: "spotlight", b: "blur", c: "crop" };
 const ORDER = { blur: 0, spotlight: 1, shape: 2 };
 
 const scroller = document.getElementById("scroller");
@@ -44,6 +45,8 @@ const st = {
   lineWidth: Math.round(4 * screenScale),
   fontSize: Math.round(24 * screenScale),
   history: [],
+  ox: 0, oy: 0,          // crop: where the kept part starts in the original image
+  cropDraft: null,       // crop being chosen, image coordinates
   drag: null,
   drawing: null,
   editor: null, editorOrigin: null, editing: null,
@@ -55,17 +58,86 @@ const st = {
 const item = (i) => st.items.find((x) => x.id === i);
 
 function pushHistory() {
-  st.history.push(st.items.map((i) => ({ ...i, shape: clone(i.shape) })));
+  st.history.push({
+    items: st.items.map((i) => ({ ...i, shape: clone(i.shape) })),
+    ox: st.ox, oy: st.oy, w: st.w, h: st.h,
+  });
   if (st.history.length > 200) st.history.shift();
 }
 
 function undo() {
   if (st.editor) { cancelText(); return; }
+  if (st.cropDraft) { cancelCrop(); return; }
   const prev = st.history.pop();
   if (!prev) return;
-  st.items = prev;
+  const cropped = prev.w !== st.w || prev.h !== st.h || prev.ox !== st.ox || prev.oy !== st.oy;
+  st.items = prev.items;
+  Object.assign(st, { ox: prev.ox, oy: prev.oy, w: prev.w, h: prev.h });
   if (st.selected && !item(st.selected)) st.selected = null;
+  if (cropped) { status(""); scroller.scrollTop = 0; }
   render();
+}
+
+// MARK: - Crop
+
+/** Keep only `r` (image coordinates); annotations move with the image. Undoable. */
+function applyCrop() {
+  const r = st.cropDraft;
+  st.cropDraft = null;
+  refreshCropButton();
+  if (!r || r.w < 4 || r.h < 4) { render(); return; }
+  const x = Math.round(r.x), y = Math.round(r.y);
+  const w = Math.round(Math.min(r.w, st.w - x)), h = Math.round(Math.min(r.h, st.h - y));
+  pushHistory();
+  st.ox += x;
+  st.oy += y;
+  st.w = w;
+  st.h = h;
+  for (const it of st.items) {
+    it.shape.points = it.shape.points.map((q) => ({ x: q.x - x, y: q.y - y }));
+    delete it._pix;
+  }
+  st.selected = null;
+  scroller.scrollTop = 0;
+  status("Cropped");
+  render();
+}
+
+function cancelCrop() {
+  st.cropDraft = null;
+  refreshCropButton();
+  render();
+}
+
+function refreshCropButton() {
+  document.getElementById("apply-crop").hidden = !st.cropDraft;
+}
+
+function drawCropDraft() {
+  const r = st.cropDraft;
+  if (!r) return;
+  const W = canvas.clientWidth, H = canvas.clientHeight;
+  const v = viewRectOf(r);
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(0, 0, W, H);
+  ctx.rect(v.x, v.y, v.w, v.h);
+  ctx.fillStyle = "rgba(0,0,0,0.55)";
+  ctx.fill("evenodd");
+  ctx.strokeStyle = "#fff";
+  ctx.lineWidth = 1.5;
+  ctx.setLineDash([6, 4]);
+  ctx.strokeRect(v.x + 0.5, v.y + 0.5, v.w - 1, v.h - 1);
+  ctx.setLineDash([]);
+  const label = `${Math.round(r.w)} × ${Math.round(r.h)}  ·  Enter to crop · Esc to cancel`;
+  ctx.font = "600 12px system-ui, sans-serif";
+  const tw = ctx.measureText(label).width + 16;
+  const ly = v.y > 30 ? v.y - 28 : v.y + 6;
+  ctx.fillStyle = "rgba(0,0,0,0.75)";
+  ctx.fillRect(v.x, ly, tw, 22);
+  ctx.fillStyle = "#fff";
+  ctx.fillText(label, v.x + 8, ly + 15);
+  ctx.restore();
 }
 
 // MARK: - Geometry
@@ -113,10 +185,12 @@ function layout() {
 /** Draw image rows [ry, ry + rh) of columns [rx, rx + rw) into the destination rect. */
 function drawRegion(c, rx, ry, rw, rh, dx, dy, dw, dh) {
   const ky = dh / rh;
+  // Coordinates are in the cropped image; the bands hold the original.
+  const X = rx + st.ox, Y = ry + st.oy;
   for (const t of st.tiles) {
-    const top = Math.max(ry, t.y), bottom = Math.min(ry + rh, t.y + t.h);
+    const top = Math.max(Y, t.y), bottom = Math.min(Y + rh, t.y + t.h);
     if (bottom <= top) continue;
-    c.drawImage(t.bitmap, rx, top - t.y, rw, bottom - top, dx, dy + (top - ry) * ky, dw, (bottom - top) * ky);
+    c.drawImage(t.bitmap, X, top - t.y, rw, bottom - top, dx, dy + (top - Y) * ky, dw, (bottom - top) * ky);
   }
 }
 
@@ -196,6 +270,7 @@ function render() {
     ctx.restore();
   }
   ctx.restore();
+  drawCropDraft();
 
   const sel = st.selected && item(st.selected);
   if (sel && sel.id !== st.editing) {
@@ -261,6 +336,13 @@ canvas.addEventListener("pointerdown", (e) => {
   const p = pointOf(e);
   const v = clampImg(toImage(p));
 
+  if (st.tool === "crop") {
+    st.drag = { type: "crop", start: v };
+    st.cropDraft = { x: v.x, y: v.y, w: 0, h: 0 };
+    render();
+    return;
+  }
+
   const sel = st.selected && item(st.selected);
   if (sel) {
     if (sel.kind === "shape" && isLine(sel.shape)) {
@@ -317,7 +399,10 @@ canvas.addEventListener("pointermove", (e) => {
   }
   const v = clampImg(toImage(p));
   if (!d) { hoverCursor(p, v); return; }
-  if (d.type === "draw" && st.drawing) {
+  if (d.type === "crop") {
+    const a = d.start;
+    st.cropDraft = { x: Math.min(a.x, v.x), y: Math.min(a.y, v.y), w: Math.abs(v.x - a.x), h: Math.abs(v.y - a.y) };
+  } else if (d.type === "draw" && st.drawing) {
     const sh = st.drawing.shape;
     if (sh.tool === "pen" || sh.tool === "marker") sh.points.push(v);
     else if (e.shiftKey && sh.tool === "rect") {
@@ -357,6 +442,12 @@ canvas.addEventListener("pointerup", () => {
   const d = st.drag;
   st.drag = null;
   if (!d) return;
+  if (d.type === "crop") {
+    if (st.cropDraft && (st.cropDraft.w < 4 || st.cropDraft.h < 4)) st.cropDraft = null;
+    refreshCropButton();
+    render();
+    return;
+  }
   if (d.type === "draw" && st.drawing) {
     const it = st.drawing;
     st.drawing = null;
@@ -383,6 +474,7 @@ canvas.addEventListener("pointerup", () => {
 });
 
 function hoverCursor(p, v) {
+  if (st.tool === "crop") { canvas.style.cursor = "crosshair"; return; }
   const sel = st.selected && item(st.selected);
   if (sel) {
     const hs = sel.kind === "shape" && isLine(sel.shape) ? sel.shape.points.map(toView) : corners(selectionBox(sel));
@@ -538,6 +630,7 @@ function buildToolbar() {
   undoBtn.innerHTML = svg("undo");
   undoBtn.addEventListener("click", undo);
   document.getElementById("open").addEventListener("click", () => invoke("open_image_dialog"));
+  document.getElementById("apply-crop").addEventListener("click", applyCrop);
   document.getElementById("copy").addEventListener("click", () => output("copy"));
   document.getElementById("save").addEventListener("click", () => output("save"));
   refreshToolbar();
@@ -550,6 +643,7 @@ function refreshToolbar() {
 
 function setTool(tool) {
   commitText();
+  if (tool !== "crop" && st.cropDraft) cancelCrop();
   st.tool = tool;
   if (tool !== "move") st.selected = null;
   refreshToolbar();
@@ -581,6 +675,8 @@ window.addEventListener("keydown", (e) => {
   if (mod && key === "o") { e.preventDefault(); invoke("open_image_dialog"); return; }
   if (mod) return;
   const sel = st.selected && item(st.selected);
+  if (st.cropDraft && e.key === "Enter") { e.preventDefault(); applyCrop(); return; }
+  if (st.cropDraft && e.key === "Escape") { cancelCrop(); return; }
   switch (e.key) {
     case "Escape": st.selected = null; render(); return;
     case "Delete":
@@ -641,7 +737,7 @@ async function output(action) {
       const bytes = new Uint8Array(await blob.arrayBuffer());
       await invoke("long_tile", bytes, { headers: { "x-id": String(id), "x-y": String(y) } });
     }
-    const path = await invoke("long_output", { id, action });
+    const path = await invoke("long_output", { id, action, width: st.w, height: st.h });
     if (action === "copy") status("Copied to the clipboard");
     else status(path ? `Saved to ${path}` : "");
   } catch (err) {

@@ -403,6 +403,9 @@ async function startLong(full) {
 function buildToolbar() {
   if (state.record) { buildRecordToolbar(); return; }
   if (state.long) { buildLongToolbar(); return; }
+  // Long screenshot first, apart from Copy/Save so it isn't clicked by accident.
+  button("long", "Long screenshot: scroll this area and stitch it", () => startLong(false));
+  separator();
   for (const [tool, icon, title] of TOOLS) {
     const b = button(icon, title, () => setTool(tool === state.tool && tool !== null ? null : tool));
     b.dataset.tool = tool ?? "";
@@ -420,7 +423,6 @@ function buildToolbar() {
   });
   separator();
   button("undo", "Undo (Ctrl+Z)", undo);
-  button("long", "Long screenshot: scroll this area and stitch it", () => startLong(false));
   button("copy", "Copy (Ctrl+C or Enter)", () => finish("copy"));
   button("save", "Save (Ctrl+S)", () => finish("save"));
   button("close", "Close (Esc)", closeAll);

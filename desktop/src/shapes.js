@@ -246,6 +246,7 @@ export const ICONS = {
   blur: '<path d="M3 3l18 18" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path d="M10.6 5.1A10 10 0 0122 12a11 11 0 01-3 4M6.6 6.6A11 11 0 002 12s3.5 7 10 7a9.7 9.7 0 005.4-1.6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>',
   play: '<path d="M8 5v14l11-7z" fill="currentColor"/>',
   pause: '<rect x="6" y="5" width="4" height="14" rx="1" fill="currentColor"/><rect x="14" y="5" width="4" height="14" rx="1" fill="currentColor"/>',
+  crop: '<path d="M6 2v14a2 2 0 0 0 2 2h14M2 6h14a2 2 0 0 1 2 2v14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>',
   long: '<rect x="5" y="2" width="14" height="20" rx="2" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 7v9M8.5 12.5L12 16l3.5-3.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>',
   close: '<path d="M6 6l12 12M18 6L6 18" stroke="#ff6961" stroke-width="2.2" stroke-linecap="round"/>',
   record: '<circle cx="12" cy="12" r="8" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="12" cy="12" r="4" fill="currentColor"/>',

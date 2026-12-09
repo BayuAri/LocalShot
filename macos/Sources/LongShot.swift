@@ -523,7 +523,7 @@ final class LongShotController: NSObject {
 // MARK: - Editor window for the result
 
 enum LongTool: Int, CaseIterable {
-    case move, pen, line, arrow, rect, marker, text, spotlight, blur
+    case move, pen, line, arrow, rect, marker, text, spotlight, blur, crop
 }
 
 enum LongKind {
@@ -598,6 +598,7 @@ final class LongShotEditor: NSObject, NSWindowDelegate {
             ("cursorarrow", "Move (V)"), ("scribble", "Pen (P)"), ("line.diagonal", "Line (L)"),
             ("arrow.up.right", "Arrow (A)"), ("rectangle", "Box (R)"), ("highlighter", "Marker (M)"),
             ("textformat", "Text (T)"), ("sun.max", "Spotlight (S)"), ("eye.slash", "Blur (B)"),
+            ("crop", "Crop (C): drag the part to keep, then Return"),
         ]
         var items: [NSView] = []
         for (i, t) in tools.enumerated() {
@@ -628,11 +629,14 @@ final class LongShotEditor: NSObject, NSWindowDelegate {
         undo.bezelStyle = .texturedRounded
         undo.toolTip = "Undo (⌘Z)"
         items.append(undo)
+        cropButton.bezelStyle = .rounded
+        cropButton.toolTip = "Keep only the chosen part (Return)"
+        cropButton.isHidden = true
+        items.append(cropButton)
         items.append(open)
         let spacer = NSView()
         spacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
         items.append(spacer)
-        let info = NSTextField(labelWithString: "\(canvas.pixelWidth.formatted()) × \(canvas.pixelHeight.formatted()) px")
         info.textColor = .secondaryLabelColor
         items.append(info)
         let save = NSButton(title: "Save…", target: self, action: #selector(saveTapped))
@@ -641,7 +645,6 @@ final class LongShotEditor: NSObject, NSWindowDelegate {
         items.append(save)
         let copy = NSButton(title: "Copy", target: self, action: #selector(copyTapped))
         copy.bezelStyle = .rounded
-        copy.keyEquivalent = "\r"
         copy.toolTip = "Copy (⌘C)"
         items.append(copy)
 
@@ -663,10 +666,10 @@ final class LongShotEditor: NSObject, NSWindowDelegate {
         scrollView.drawsBackground = true
         scrollView.translatesAutoresizingMaskIntoConstraints = false
 
-        let hint = NSTextField(labelWithString: "Scroll to move through the page · double-click text to edit · drag corners to resize · ⌥ + scroll changes thickness · Delete removes · ⌘Z undo")
-        hint.font = .systemFont(ofSize: 11)
-        hint.textColor = .tertiaryLabelColor
-        hint.lineBreakMode = .byTruncatingTail
+        let hint = NSTextField(wrappingLabelWithString: "Scroll to move through the image · double-click text to edit · drag corners to resize · ⌥ + scroll changes thickness · C crops · Delete removes · ⌘Z undo")
+        hint.font = .systemFont(ofSize: 13)
+        hint.textColor = .secondaryLabelColor
+        hint.maximumNumberOfLines = 2
         hint.translatesAutoresizingMaskIntoConstraints = false
 
         let root = NSView()
@@ -688,6 +691,10 @@ final class LongShotEditor: NSObject, NSWindowDelegate {
         window.contentView = root
 
         canvas.onChange = { [weak self] in self?.refresh() }
+        canvas.onResize = { [weak self] in
+            self?.fitWidth()
+            self?.refresh()
+        }
         canvas.onCopy = { [weak self] in self?.copyTapped() }
         canvas.onSave = { [weak self] in self?.saveTapped() }
         canvas.onOpen = { [weak self] in self?.onOpen() }
@@ -695,7 +702,14 @@ final class LongShotEditor: NSObject, NSWindowDelegate {
         refresh()
     }
 
+    private let cropButton = NSButton(title: "Crop", target: nil, action: nil)
+    private let info = NSTextField(labelWithString: "")
+
     private func refresh() {
+        cropButton.target = self
+        cropButton.action = #selector(cropTapped)
+        cropButton.isHidden = !canvas.hasCropDraft
+        info.stringValue = "\(canvas.pixelWidth.formatted()) × \(canvas.pixelHeight.formatted()) px"
         for (i, b) in toolButtons.enumerated() { b.state = canvas.tool.rawValue == i ? .on : .off }
         for (i, b) in swatches.enumerated() { b.layer?.borderWidth = canvas.colorIndex == i ? 3 : 0 }
     }
@@ -713,6 +727,10 @@ final class LongShotEditor: NSObject, NSWindowDelegate {
     }
 
     @objc private func undoTapped() { canvas.undo() }
+    @objc private func cropTapped() {
+        canvas.applyCrop()
+        window.makeFirstResponder(canvas)
+    }
     @objc private func openTapped() { onOpen() }
 
     @objc private func copyTapped() {
@@ -735,8 +753,10 @@ final class LongCanvasView: NSView, NSTextFieldDelegate {
     var onSave: () -> Void = {}
     var onOpen: () -> Void = {}
     var onOpenFiles: ([URL]) -> Void = { _ in }
+    /// The image changed size (crop or undoing one).
+    var onResize: () -> Void = {}
 
-    private let image: CGImage
+    private var image: CGImage
     private let scale: CGFloat
     var pixelWidth: Int { image.width }
     var pixelHeight: Int { image.height }
@@ -744,7 +764,11 @@ final class LongCanvasView: NSView, NSTextFieldDelegate {
     private(set) var tool: LongTool = .arrow
     private(set) var colorIndex = 0
     private var items: [LongItem] = []
-    private var history: [[LongItem]] = []
+    /// Undo steps: annotations and, since crops can be undone, the image.
+    private var history: [(items: [LongItem], image: CGImage)] = []
+    /// The part to keep, while choosing a crop.
+    private var cropDraft: NSRect?
+    var hasCropDraft: Bool { cropDraft != nil }
     private var selectedID: Int?
     private var drawing: LongItem?
     private var nextID = 1
@@ -756,6 +780,7 @@ final class LongCanvasView: NSView, NSTextFieldDelegate {
 
     private enum Drag {
         case none
+        case crop(CGPoint)
         case draw
         case move(Int, [CGPoint], CGPoint)
         case endpoint(Int, Int, CGPoint)
@@ -814,20 +839,81 @@ final class LongCanvasView: NSView, NSTextFieldDelegate {
     }
 
     private func pushHistory() {
-        history.append(items)
+        history.append((items, image))
         if history.count > 200 { history.removeFirst() }
     }
 
     func undo() {
         if editor != nil { cancelText(); return }
+        if cropDraft != nil { cancelCrop(); return }
         guard let prev = history.popLast() else { return }
-        items = prev
+        items = prev.items
+        if prev.image !== image { setImage(prev.image) }
         if item(selectedID) == nil { selectedID = nil }
         needsDisplay = true
     }
 
+    private func setImage(_ img: CGImage) {
+        image = img
+        pixelCache.removeAll()
+        setFrameSize(NSSize(width: CGFloat(img.width) / scale, height: CGFloat(img.height) / scale))
+        scroll(.zero)
+        onResize()
+    }
+
+    // MARK: Crop
+
+    /// Keep only the chosen part; annotations move with the image. Undoable.
+    func applyCrop() {
+        guard let r = cropDraft else { return }
+        cropDraft = nil
+        let px = pixelRect(r)
+        guard px.width >= 4, px.height >= 4, let cropped = image.cropping(to: px) else {
+            needsDisplay = true
+            onChange()
+            return
+        }
+        pushHistory()
+        let dx = px.minX / scale, dy = px.minY / scale
+        for i in items.indices {
+            items[i].shape.points = items[i].shape.points.map { CGPoint(x: $0.x - dx, y: $0.y - dy) }
+        }
+        selectedID = nil
+        setImage(cropped)
+        needsDisplay = true
+        onChange()
+    }
+
+    private func cancelCrop() {
+        cropDraft = nil
+        needsDisplay = true
+        onChange()
+    }
+
+    private func drawCropDraft(mag: CGFloat) {
+        guard let r = cropDraft else { return }
+        let path = NSBezierPath(rect: bounds)
+        path.append(NSBezierPath(rect: r))
+        path.windingRule = .evenOdd
+        NSColor(white: 0, alpha: 0.55).setFill()
+        path.fill()
+        let border = NSBezierPath(rect: r)
+        border.lineWidth = 1.5 / mag
+        border.setLineDash([6 / mag, 4 / mag], count: 2, phase: 0)
+        NSColor.white.setStroke()
+        border.stroke()
+        let px = pixelRect(r)
+        let label = NSAttributedString(string: " \(Int(px.width)) × \(Int(px.height))  ·  Return to crop · Esc to cancel ",
+                                       attributes: [.font: NSFont.systemFont(ofSize: 12 / mag, weight: .semibold),
+                                                    .foregroundColor: NSColor.white,
+                                                    .backgroundColor: NSColor(white: 0, alpha: 0.75)])
+        let y = r.minY > 30 / mag ? r.minY - 24 / mag : r.minY + 6 / mag
+        label.draw(at: CGPoint(x: r.minX, y: y))
+    }
+
     func setTool(_ t: LongTool) {
         commitText()
+        if t != .crop, cropDraft != nil { cancelCrop() }
         tool = t
         if t != .move { selectedID = nil }
         window?.invalidateCursorRects(for: self)
@@ -914,6 +1000,7 @@ final class LongCanvasView: NSView, NSTextFieldDelegate {
             NSColor(white: 1, alpha: 0.6).setStroke()
             p.stroke()
         }
+        drawCropDraft(mag: mag)
         guard let sel = item(selectedID), sel.id != editingID else { return }
         if sel.kind == .shape, sel.shape.tool == .line || sel.shape.tool == .arrow {
             for p in sel.shape.points { handle(at: p, round: true, mag: mag) }
@@ -991,6 +1078,13 @@ final class LongCanvasView: NSView, NSTextFieldDelegate {
         if editor != nil { commitText(); return }
         let p = clamp(convert(event.locationInWindow, from: nil))
 
+        if tool == .crop {
+            drag = .crop(p)
+            cropDraft = NSRect(origin: p, size: .zero)
+            needsDisplay = true
+            return
+        }
+
         if event.clickCount == 2, let id = hit(p), let it = item(id), it.kind == .shape, it.shape.tool == .text {
             editText(it)
             return
@@ -1048,6 +1142,8 @@ final class LongCanvasView: NSView, NSTextFieldDelegate {
         autoscroll(with: event)
         let p = clamp(convert(event.locationInWindow, from: nil))
         switch drag {
+        case .crop(let a):
+            cropDraft = NSRect(x: min(a.x, p.x), y: min(a.y, p.y), width: abs(p.x - a.x), height: abs(p.y - a.y))
         case .draw:
             guard var d = drawing else { return }
             if d.shape.tool == .pen || d.shape.tool == .marker {
@@ -1097,6 +1193,9 @@ final class LongCanvasView: NSView, NSTextFieldDelegate {
     override func mouseUp(with event: NSEvent) {
         let finished = drag
         drag = .none
+        if case .crop = finished, let r = cropDraft, r.width < 4 || r.height < 4 {
+            cropDraft = nil
+        }
         if case .draw = finished, let d = drawing {
             drawing = nil
             let b = annotationBounds(d.shape)
@@ -1162,7 +1261,11 @@ final class LongCanvasView: NSView, NSTextFieldDelegate {
     override func keyDown(with event: NSEvent) {
         let sel = item(selectedID)
         switch Int(event.keyCode) {
+        case kVK_Return, kVK_ANSI_KeypadEnter:
+            if cropDraft != nil { applyCrop() } else { super.keyDown(with: event) }
+            return
         case kVK_Escape:
+            if cropDraft != nil { cancelCrop(); return }
             selectedID = nil
             needsDisplay = true
             return
@@ -1188,7 +1291,7 @@ final class LongCanvasView: NSView, NSTextFieldDelegate {
             break
         }
         let keys: [String: LongTool] = ["v": .move, "p": .pen, "l": .line, "a": .arrow, "r": .rect,
-                                         "m": .marker, "t": .text, "s": .spotlight, "b": .blur]
+                                         "m": .marker, "t": .text, "s": .spotlight, "b": .blur, "c": .crop]
         if let k = event.charactersIgnoringModifiers?.lowercased(), let t = keys[k] {
             setTool(t)
             onChange()

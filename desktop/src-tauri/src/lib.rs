@@ -390,12 +390,19 @@ fn long_tile(request: Request<'_>, state: State<'_, longshot::LongState>) -> Res
 
 /// Put the tiles sent with `long_tile` together, then copy or save the result.
 #[tauri::command]
-async fn long_output(app: AppHandle, id: u32, action: String) -> Result<Option<String>, String> {
+async fn long_output(
+    app: AppHandle,
+    id: u32,
+    action: String,
+    width: Option<u32>,
+    height: Option<u32>,
+) -> Result<Option<String>, String> {
     let (w, h, tiles, original, source) = {
         let state = app.state::<longshot::LongState>();
         let mut images = state.images.lock().unwrap();
         let img = images.get_mut(&id).ok_or("This image is gone")?;
-        (img.w, img.h, std::mem::take(&mut img.tiles), img.png.clone(), img.source.clone())
+        // A cropped image is smaller than the original.
+        (width.unwrap_or(img.w), height.unwrap_or(img.h), std::mem::take(&mut img.tiles), img.png.clone(), img.source.clone())
     };
     let handle = app.clone();
     let rgba = tauri::async_runtime::spawn_blocking(move || -> Result<image::RgbaImage, String> {

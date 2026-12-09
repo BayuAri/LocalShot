@@ -12,7 +12,7 @@ So I built **LocalShot**: one tool for all the evidence a tester needs, which ke
 |---|:-:|:-:|:-:|
 | Annotated screenshots with pixel measurements | ✅ | ✅ | ✅ |
 | Long (scrolling) screenshots of whole pages | ✅ | ✅ | ✅ X11 |
-| Annotate existing images (PNG, JPG, WebP…), normal or long | ✅ | ✅ | ✅ |
+| Annotate and crop existing images (PNG, JPG, WebP…), normal or long | ✅ | ✅ | ✅ |
 | Screen recording to MP4 (pause, sound, clicks, keystrokes) | ✅ | ✅ | ✅ X11 |
 | Video editor (trim, timed annotations, blur, spotlight) | ✅ | ✅ | ✅ |
 
@@ -122,14 +122,14 @@ Captures more than fits on the screen: LocalShot scrolls the area for you and st
 
 | Action | macOS | Windows & Linux |
 |---|---|---|
-| Start | **⌥⇧⌘L**, or menu bar → Long Screenshot. Or take a normal screenshot and press the **long-page** button on its toolbar | **Ctrl+Shift+Alt+L**, or tray → Long Screenshot. Or the **long-page** button on the screenshot toolbar |
+| Start | **⌥⇧⌘L**, or menu bar → Long Screenshot. Or take a normal screenshot and press the **long-page** button at the left end of its toolbar | **Ctrl+Shift+Alt+L**, or tray → Long Screenshot. Or the **long-page** button at the left end of the screenshot toolbar |
 | Choose the area | Drag over the part that scrolls (the page, not the browser's address bar), then **Capture** or **Return**. A click without dragging takes the whole screen. The last area is remembered and offered again | Same (**Enter**) |
 | Scrolling | LocalShot puts the mouse in the middle of the area and scrolls until the end of the page. The size so far is shown on the bar under the area | Same |
 | Take over | Move the mouse, scroll or press a key and scrolling is yours: scroll at your own pace (up and back down is fine) and LocalShot keeps adding what's new | Same |
 | Finish | **Done** or **Esc**. It also stops by itself at the end of the page | Same (or press the hotkey again) |
 | Cancel | **Cancel** on the bar | Same |
 | Then | The result opens in the image editor: scroll through it, annotate it (arrow, line, box, pen, marker, text, **spotlight**, **blur**), then **Copy** (⌘C) or **Save** (⌘S) | Same, with **Ctrl+C** / **Ctrl+S** (**Ctrl+Shift+S** saves straight to the screenshots folder) |
-| Editing in the image editor | Tools: Move **V**, Arrow **A**, Line **L**, Box **R**, Pen **P**, Marker **M**, Text **T**, Spotlight **S**, Blur **B**. Scroll moves through the image; **⌥ + scroll** changes thickness or text size. Drag to move, drag corner handles to resize, double-click text to edit, **Delete** removes, **⌘Z** undoes | Same, with **Alt + scroll**, **[ / ]** to resize the selection, and **Ctrl+Z** |
+| Editing in the image editor | Tools: Move **V**, Arrow **A**, Line **L**, Box **R**, Pen **P**, Marker **M**, Text **T**, Spotlight **S**, Blur **B**, Crop **C**. Scroll moves through the image; **⌥ + scroll** changes thickness or text size. Drag to move, drag corner handles to resize, double-click text to edit, **Delete** removes, **⌘Z** undoes | Same, with **Alt + scroll**, **[ / ]** to resize the selection, and **Ctrl+Z** |
 
 - **Sticky headers and footers** (top bars, cookie banners, bottom navigation) are detected and appear once, at the top and bottom.
 - The longest image is about 30,000 pixels; the capture stops there.
@@ -147,6 +147,7 @@ Annotate any image, not just ones LocalShot took: screenshots from a phone, a de
 | Formats | Anything macOS can read: PNG, JPG, HEIC, GIF, TIFF, WebP… | PNG, JPG, WebP, GIF, BMP, TIFF, ICO |
 | Size | Normal images fit the window. Tall images (like long screenshots) fit the width and scroll | Same |
 | Annotate | Arrow, line, box, pen, marker, text, **spotlight** and **blur**, the same as for long screenshots (see the table above) | Same |
+| Crop | **Crop** tool (**C**): drag over the part to keep (the rest dims), then **Return** or the **Crop** button. Annotations move with the image; **⌘Z** undoes the crop | Same, with **Enter** and **Ctrl+Z** |
 | Save | **Save** (⌘S) suggests *name (edited).png* in the original's folder, so the original is never overwritten. PNG or JPG | **Save** (Ctrl+S) suggests *name (edited).png* next to the original; **Ctrl+Shift+S** saves it there without asking |
 | Copy | **Copy** (⌘C) | **Copy** (Ctrl+C) |
 

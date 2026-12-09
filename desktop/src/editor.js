@@ -317,11 +317,12 @@ function renderLanes() {
   lctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   lctx.fillStyle = "#1f1f21";
   lctx.fillRect(0, 0, W, H);
-  lctx.font = `500 11px ${FONT}`;
   if (!rows) {
-    lctx.fillStyle = "#888";
-    lctx.fillText("Annotations you draw appear here. Drag a bar to change when it shows, or drag its ends to make it longer or shorter.", INSET, 20);
+    lctx.font = `500 13px ${FONT}`;
+    lctx.fillStyle = "#b4b4b4";
+    lctx.fillText("Annotations you draw appear here. Drag a bar to change when it shows, or drag its ends to make it longer or shorter.", INSET, 22);
   }
+  lctx.font = `500 11px ${FONT}`;
   lctx.fillStyle = "rgba(0,0,0,0.35)";
   lctx.fillRect(0, 0, xOf(st.trimStart, W), H);
   lctx.fillRect(xOf(st.trimEnd, W), 0, W - xOf(st.trimEnd, W), H);

@@ -315,9 +315,10 @@ final class VideoEditor: NSObject, NSWindowDelegate {
         timeLabel.font = .monospacedDigitSystemFont(ofSize: 12, weight: .regular)
         let hint = NSTextField(labelWithString:
             "Drag the yellow ends to trim · Drag bars below to time annotations · Double-click text to edit · Drag handles or scroll to resize · Delete removes · ⌘Z undo")
-        hint.font = .systemFont(ofSize: 11)
+        hint.font = .systemFont(ofSize: 13)
         hint.textColor = .secondaryLabelColor
         hint.lineBreakMode = .byTruncatingTail
+        hint.toolTip = hint.stringValue
         hint.setContentCompressionResistancePriority(.init(1), for: .horizontal)
         let transport = NSStackView(views: [playButton, timeLabel, spacer(12), hint])
         transport.orientation = .horizontal
@@ -1445,7 +1446,7 @@ final class LanesView: NSView {
 
         if e.items.isEmpty {
             let hint = NSAttributedString(string: "Annotations you draw appear here. Drag a bar to change when it shows, drag its ends to make it longer or shorter.",
-                                          attributes: [.font: NSFont.systemFont(ofSize: 11), .foregroundColor: NSColor.secondaryLabelColor])
+                                          attributes: [.font: NSFont.systemFont(ofSize: 13), .foregroundColor: NSColor.secondaryLabelColor])
             hint.draw(at: CGPoint(x: inset, y: 10))
         }
 
