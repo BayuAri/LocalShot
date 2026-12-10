@@ -2,6 +2,8 @@
 
 ### The bug-evidence toolkit for QA engineers, built by a QA engineer
 
+[![Total downloads](https://img.shields.io/github/downloads/BayuAri/LocalShot/total?label=downloads&color=0a84ff)](https://github.com/BayuAri/LocalShot/releases) [![Latest release downloads](https://img.shields.io/github/downloads/BayuAri/LocalShot/latest/total?label=latest%20release&color=0a84ff)](https://github.com/BayuAri/LocalShot/releases/latest) [![Latest version](https://img.shields.io/github/v/release/BayuAri/LocalShot?label=version)](https://github.com/BayuAri/LocalShot/releases/latest)
+
 Hi, I'm **Bayu** ([@BayuAri](https://github.com/BayuAri)), a QA engineer.
 
 A big part of QA work is *proving* what went wrong: a screenshot with the defect pointed out, a video of the steps to reproduce, a measurement showing the layout is off. Usually that means several tools, and many of them upload your captures to someone else's cloud. That's a problem when you're testing staging environments, client products under NDA, or screens full of real customer data.
@@ -69,7 +71,7 @@ LocalShot started as my own daily tool. The goal is a **one-stop toolkit for QA 
 
 ## Download and install
 
-Get the latest version from **[Releases](../../releases)**, or from the **[Actions](../../actions)** tab (open the newest successful run and download the artifact).
+Get the latest version from **[Releases](../../releases)**, or from the **[Actions](../../actions)** tab (open the newest successful run and download the artifact). Each release lists its files with a live download counter.
 
 ### macOS 14 Sonoma or later (Apple Silicon and Intel)
 
@@ -255,6 +257,7 @@ docs/wiki/  The wiki pages (published to the Wiki tab automatically)
   macos.yml     builds the .dmg when macos/ changes
   desktop.yml   builds Windows and Linux when desktop/ changes
   wiki.yml      copies docs/wiki/ to the GitHub wiki when it changes
+  release-downloads.yml  adds a Downloads table with live counters to each release
 ```
 
 - **macOS** (`macos/`): `Sources/LocalShot.swift` covers screenshots, annotations and the menu bar. `Recorder.swift` does screen recording, `Editor.swift` the video editor, `LongShot.swift` long screenshots and the image editor, and `build.sh` builds a universal `.app` and the `.dmg`.
@@ -267,7 +270,7 @@ docs/wiki/  The wiki pages (published to the Wiki tab automatically)
   - `src-tauri/src/longshot.rs` and `stitch.rs`: long screenshots (auto-scroll, stitching) and opening image files; `src/long.*`: the image editor; `longbar.html`: the long screenshot control bar.
   - `src/shapes.js`: annotation drawing shared by the screenshot overlay and the editors.
 
-Pushing to `main` builds whichever app changed. Pushing a tag such as `v1.0.0` builds all three and attaches `LocalShot.dmg`, the Windows installer, the AppImage and the `.deb` to one GitHub Release.
+Pushing to `main` builds whichever app changed. Pushing a tag such as `v1.0.0` builds all three and attaches `LocalShot.dmg`, the Windows installer, the AppImage and the `.deb` to one GitHub Release, then adds a Downloads table with a live counter for each file to its notes.
 
 ## Building from source
 
