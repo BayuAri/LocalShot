@@ -35,6 +35,9 @@ pub struct Settings {
     /// The last area chosen for a recording / a long screenshot, offered again next time.
     pub last_record: Option<LastArea>,
     pub last_long: Option<LastArea>,
+    /// Chosen save folders (None: Pictures/LocalShot and Videos/LocalShot).
+    pub screenshot_folder: Option<String>,
+    pub video_folder: Option<String>,
 }
 
 /// An area (physical pixels, relative to its monitor) and the monitor it was on.
@@ -66,6 +69,7 @@ impl Default for Settings {
         Settings {
             sound: true, mic: true, clicks: true, keys: true, all_typing: false, countdown: true, fps: 30,
             open_editor: true, last_record: None, last_long: None,
+            screenshot_folder: None, video_folder: None,
         }
     }
 }

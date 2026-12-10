@@ -80,12 +80,57 @@ fn pause_shortcut() -> Shortcut {
     Shortcut::new(Some(Modifiers::CONTROL | Modifiers::SHIFT | Modifiers::ALT), Code::KeyP)
 }
 
-fn screenshot_dir() -> PathBuf {
+/// Save folders chosen in the tray (screenshots, recordings); read from settings at start.
+static FOLDERS: Mutex<(Option<PathBuf>, Option<PathBuf>)> = Mutex::new((None, None));
+
+fn default_screenshot_dir() -> PathBuf {
     dirs::picture_dir().or_else(dirs::home_dir).unwrap_or_else(|| PathBuf::from(".")).join("LocalShot")
 }
 
-pub(crate) fn videos_dir() -> PathBuf {
+fn default_videos_dir() -> PathBuf {
     dirs::video_dir().or_else(dirs::home_dir).unwrap_or_else(|| PathBuf::from(".")).join("LocalShot")
+}
+
+fn screenshot_dir() -> PathBuf {
+    FOLDERS.lock().unwrap().0.clone().unwrap_or_else(default_screenshot_dir)
+}
+
+pub(crate) fn videos_dir() -> PathBuf {
+    FOLDERS.lock().unwrap().1.clone().unwrap_or_else(default_videos_dir)
+}
+
+fn load_folders(app: &AppHandle) {
+    let s = recorder::load_settings(app);
+    *FOLDERS.lock().unwrap() = (s.screenshot_folder.map(PathBuf::from), s.video_folder.map(PathBuf::from));
+}
+
+/// "Pictures/LocalShot" style: the last two parts of a folder, for menu labels.
+fn short_path(p: &std::path::Path) -> String {
+    let parts: Vec<_> = p.components().rev().take(2).collect();
+    parts.into_iter().rev().map(|c| c.as_os_str().to_string_lossy().to_string()).collect::<Vec<_>>().join("/")
+}
+
+/// Ask for a new save folder (screenshots or recordings) and remember it.
+fn choose_save_folder(app: &AppHandle, videos: bool) {
+    let app = app.clone();
+    std::thread::spawn(move || {
+        let current = if videos { videos_dir() } else { screenshot_dir() };
+        let _ = std::fs::create_dir_all(&current);
+        let picked = app
+            .dialog()
+            .file()
+            .set_title(if videos { "Choose where recordings are saved" } else { "Choose where screenshots are saved" })
+            .set_directory(&current)
+            .blocking_pick_folder()
+            .and_then(|p| p.into_path().ok());
+        let Some(dir) = picked else { return };
+        let mut s = recorder::load_settings(&app);
+        if videos { s.video_folder = Some(dir.display().to_string()) } else { s.screenshot_folder = Some(dir.display().to_string()) }
+        recorder::save_settings(&app, &s);
+        load_folders(&app);
+        let handle = app.clone();
+        let _ = app.run_on_main_thread(move || rebuild_tray(&handle));
+    });
 }
 
 fn file_name() -> String {
@@ -699,6 +744,25 @@ fn build_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
     menu.append(&PredefinedMenuItem::separator(app)?)?;
     menu.append(&MenuItem::with_id(app, "shots", "Open Screenshots Folder", true, None::<&str>)?)?;
     menu.append(&MenuItem::with_id(app, "videos", "Open Recordings Folder", true, None::<&str>)?)?;
+    let folders = Submenu::with_id(app, "folders", "Save Folders", true)?;
+    folders.append(&MenuItem::with_id(
+        app,
+        "folder-shots",
+        format!("Screenshots: {}…", short_path(&screenshot_dir())),
+        true,
+        None::<&str>,
+    )?)?;
+    folders.append(&MenuItem::with_id(
+        app,
+        "folder-videos",
+        format!("Recordings: {}…", short_path(&videos_dir())),
+        true,
+        None::<&str>,
+    )?)?;
+    let custom = { let f = FOLDERS.lock().unwrap(); f.0.is_some() || f.1.is_some() };
+    folders.append(&PredefinedMenuItem::separator(app)?)?;
+    folders.append(&MenuItem::with_id(app, "folder-reset", "Use Default Folders", custom, None::<&str>)?)?;
+    menu.append(&folders)?;
     menu.append(&PredefinedMenuItem::separator(app)?)?;
     menu.append(&MenuItem::with_id(app, "quit", "Quit LocalShot", true, None::<&str>)?)?;
     Ok(menu)
@@ -739,6 +803,15 @@ fn on_menu(app: &AppHandle, id: &str) {
         "edit-image" => choose_image_to_edit(app),
         "shots" => open_folder(app, screenshot_dir()),
         "videos" => open_folder(app, videos_dir()),
+        "folder-shots" => choose_save_folder(app, false),
+        "folder-videos" => choose_save_folder(app, true),
+        "folder-reset" => {
+            s.screenshot_folder = None;
+            s.video_folder = None;
+            recorder::save_settings(app, &s);
+            load_folders(app);
+            rebuild_tray(app);
+        }
         "quit" => {
             if recorder::is_recording(app) {
                 recorder::stop(app);
@@ -833,6 +906,7 @@ pub fn run() {
             reveal_file
         ])
         .setup(|app| {
+            load_folders(app.handle());
             build_tray(app.handle())?;
             open_paths(app.handle(), std::env::args_os().skip(1).map(PathBuf::from));
             let shortcuts = app.global_shortcut();

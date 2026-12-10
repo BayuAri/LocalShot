@@ -217,8 +217,9 @@ The original video is never changed.
 
 | | macOS | Windows & Linux |
 |---|---|---|
-| Screenshots | `~/Pictures/LocalShot` (or wherever you last saved) | `Pictures/LocalShot` |
-| Recordings | `~/Pictures/LocalShot` | `Videos/LocalShot` |
+| Screenshots | `~/Pictures/LocalShot` by default | `Pictures/LocalShot` by default |
+| Recordings | Same folder as screenshots | `Videos/LocalShot` by default |
+| Change the save folder | Menu bar → **Save Folder: …** (or LocalShot menu → Change Save Folder…). One folder for screenshots, long screenshots and recordings | Tray → **Save Folders** → Screenshots… / Recordings…, each its own folder. **Use Default Folders** goes back to the defaults |
 | Open the folders | Menu bar → Open Screenshots Folder | Tray → Open Screenshots / Recordings Folder |
 | Other options | Show Icon in Dock, Save Without Asking, Launch at Login, hotkey choices | Recording Options in the tray (including Open Editor After Recording) |
 

@@ -1586,6 +1586,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var captureItem: NSMenuItem!
     private var hotkeyItems: [NSMenuItem] = []
     private var quickSaveItem: NSMenuItem!
+    private var saveFolderItem: NSMenuItem!
     private var guidesItem: NSMenuItem!
     private var dockItem: NSMenuItem!
     private var loginItem: NSMenuItem!
@@ -1661,6 +1662,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         quickSaveItem = item("Save Without Asking", #selector(toggleQuickSave))
         menu.addItem(quickSaveItem)
         menu.addItem(item("Open Screenshots Folder", #selector(openFolder)))
+        saveFolderItem = item("Save Folder…", #selector(chooseSaveFolder))
+        menu.addItem(saveFolderItem)
         loginItem = item("Launch at Login", #selector(toggleLaunchAtLogin))
         menu.addItem(loginItem)
         menu.addItem(.separator())
@@ -1674,6 +1677,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         captureItem.title = "Take Screenshot    \(hotkeyOptions[current].title)"
         for it in hotkeyItems { it.state = it.tag == current ? .on : .off }
         quickSaveItem.state = Settings.quickSave ? .on : .off
+        saveFolderItem.title = "Save Folder: \(Settings.saveDirectory.lastPathComponent)…"
+        saveFolderItem.toolTip = "Screenshots and recordings are saved in \(Settings.saveDirectory.path). Click to change.
         guidesItem.state = Settings.smartGuides ? .on : .off
         dockItem.state = Settings.showInDock ? .on : .off
         loginItem.state = SMAppService.mainApp.status == .enabled ? .on : .off
@@ -1877,7 +1882,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             NSApp.activate(ignoringOtherApps: true)
             guard panel.runModal() == .OK, let chosen = panel.url else { return }
             url = chosen
-            if suggested == nil { Settings.saveDirectory = chosen.deletingLastPathComponent() }
         }
 
         let rep = NSBitmapImageRep(cgImage: image)
@@ -1953,6 +1957,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         appMenu.addItem(item("Edit Image…", #selector(chooseImageToEdit)))
         appMenu.addItem(item("Edit Video…", #selector(chooseVideoToEdit)))
         appMenu.addItem(item("Open Screenshots Folder", #selector(openFolder)))
+        appMenu.addItem(item("Change Save Folder…", #selector(chooseSaveFolder)))
         appMenu.addItem(.separator())
         appMenu.addItem(NSMenuItem(title: "Hide LocalShot", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h"))
         appMenu.addItem(item("Quit LocalShot", #selector(quit), key: "q"))
@@ -1978,6 +1983,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         Settings.quickSave.toggle()
     }
 
+    /// Where screenshots, recordings and long screenshots are saved.
+    @objc private func chooseSaveFolder() {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.canCreateDirectories = true
+        panel.allowsMultipleSelection = false
+        panel.prompt = "Use This Folder"
+        panel.message = "Choose where LocalShot saves screenshots and recordings"
+        panel.directoryURL = Settings.saveDirectory
+        NSApp.activate(ignoringOtherApps: true)
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        Settings.saveDirectory = url
+    }
+
     @objc private func openFolder() {
         let dir = Settings.saveDirectory
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
@@ -2000,7 +2020,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc private func showAbout() {
         NSApp.activate(ignoringOtherApps: true)
         NSApp.orderFrontStandardAboutPanel(options: [
-            .credits: NSAttributedString(string: "Lightshot-style screenshots that never leave your Mac."),
+            .credits: NSAttributedString(string: "Lightshot-style screenshots that never leave your Machine"),
         ])
     }
 
