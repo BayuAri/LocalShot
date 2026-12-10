@@ -1,0 +1,1 @@
+LocalShot: the bug-evidence toolkit for QA engineers, by [@BayuAri](https://github.com/BayuAri) · [Download](https://github.com/BayuAri/LocalShot/releases/latest) · [Report an issue](https://github.com/BayuAri/LocalShot/issues)
