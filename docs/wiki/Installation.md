@@ -1,6 +1,8 @@
 # Installation
 
-Download the latest version from **[Releases](https://github.com/BayuAri/LocalShot/releases/latest)**:
+Download the latest version from **[Releases](https://github.com/BayuAri/LocalShot/releases/latest)**. Each release lists its files with a live download counter.
+
+[![Total downloads](https://img.shields.io/github/downloads/BayuAri/LocalShot/total?label=downloads&color=0a84ff)](https://github.com/BayuAri/LocalShot/releases) [![Latest release downloads](https://img.shields.io/github/downloads/BayuAri/LocalShot/latest/total?label=latest%20release&color=0a84ff)](https://github.com/BayuAri/LocalShot/releases/latest) [![Latest version](https://img.shields.io/github/v/release/BayuAri/LocalShot?label=version)](https://github.com/BayuAri/LocalShot/releases/latest)
 
 | Platform | File |
 |---|---|

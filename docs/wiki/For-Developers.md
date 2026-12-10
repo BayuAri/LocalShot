@@ -13,6 +13,7 @@ docs/wiki/  These wiki pages; edit them here, not in the Wiki tab
   macos.yml     builds the .dmg when macos/ changes
   desktop.yml   builds Windows and Linux when desktop/ changes
   wiki.yml      publishes docs/wiki/ to the wiki after each merge
+  release-downloads.yml  adds a Downloads table with live counters to each release
 ```
 
 ### macOS (`macos/`)
@@ -62,6 +63,7 @@ On Windows, put an `ffmpeg.exe` at `desktop/src-tauri/binaries/ffmpeg-x86_64-pc-
 1. Changes go into `main` through pull requests (**Squash and merge**, so the commits are signed by GitHub).
 2. Pushing to `main` builds whichever app changed.
 3. Publishing a GitHub Release with a new tag such as `v1.2.3` builds all three apps and attaches `LocalShot.dmg`, the Windows installer, the AppImage and the `.deb` to that release. The version number comes from the tag.
+4. When the files are attached, the **Release downloads** workflow adds a *Downloads* table to the release notes, with a live counter per file (shields.io badges reading GitHub's download counts). Run it by hand from **Actions → Release downloads → Run workflow** to refresh every release.
 
 ## Editing the wiki
 

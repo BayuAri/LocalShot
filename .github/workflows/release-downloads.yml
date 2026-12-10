@@ -1,0 +1,42 @@
+name: Release downloads
+
+# Adds a "Downloads" table with a live counter for each file to the release notes, once a
+# release's files are uploaded. Run it by hand to refresh every release.
+on:
+  workflow_run:
+    workflows: ["macOS app", "Windows & Linux app"]
+    types: [completed]
+  release:
+    types: [published, edited]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to update (empty: all releases)"
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-downloads
+  cancel-in-progress: false
+
+jobs:
+  table:
+    runs-on: ubuntu-latest
+    # After a build: only for release tags. After editing release notes: skip edits this job made.
+    if: >-
+      (github.event_name == 'workflow_run' && startsWith(github.event.workflow_run.head_branch, 'v')) ||
+      (github.event_name == 'release' && github.actor != 'github-actions[bot]') ||
+      github.event_name == 'workflow_dispatch'
+    steps:
+      - uses: actions/checkout@v4
+      - name: Update the Downloads table
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: >-
+            ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_branch
+              || github.event_name == 'release' && github.event.release.tag_name
+              || inputs.tag }}
+        run: python3 .github/scripts/release_downloads.py "$GITHUB_REPOSITORY" $TAG
