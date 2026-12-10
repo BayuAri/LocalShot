@@ -1678,7 +1678,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         for it in hotkeyItems { it.state = it.tag == current ? .on : .off }
         quickSaveItem.state = Settings.quickSave ? .on : .off
         saveFolderItem.title = "Save Folder: \(Settings.saveDirectory.lastPathComponent)…"
-        saveFolderItem.toolTip = "Screenshots and recordings are saved in \(Settings.saveDirectory.path). Click to change.
+        saveFolderItem.toolTip = "Screenshots and recordings are saved in \(Settings.saveDirectory.path). Click to change."
         guidesItem.state = Settings.smartGuides ? .on : .off
         dockItem.state = Settings.showInDock ? .on : .off
         loginItem.state = SMAppService.mainApp.status == .enabled ? .on : .off

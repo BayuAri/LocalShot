@@ -56,7 +56,10 @@ jobs:
           [ -n "$name" ] || name=$(echo "$assets" | grep -E '^ffmpeg-master-latest-win64-lgpl\.zip$' | head -1)
           echo "Using $name"
           gh release download latest -R BtbN/FFmpeg-Builds -p "$name" -O ffmpeg.zip
-          unzip -q ffmpeg.zip -d ffmpeg
+          # The runner image no longer ships unzip; 7-Zip is preinstalled (tar as a fallback).
+          mkdir -p ffmpeg
+          if command -v 7z >/dev/null; then 7z x -y -bd -offmpeg ffmpeg.zip >/dev/null
+          else tar -xf ffmpeg.zip -C ffmpeg; fi
           exe=$(find ffmpeg -name ffmpeg.exe | head -1)
           mkdir -p src-tauri/binaries
           cp "$exe" src-tauri/binaries/ffmpeg-x86_64-pc-windows-msvc.exe
