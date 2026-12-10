@@ -1,0 +1,45 @@
+name: Wiki
+
+# Publishes docs/wiki/*.md to the repository's GitHub wiki. The pages live in the repo so
+# they're reviewed in pull requests like code; this copies them over after each merge.
+on:
+  push:
+    branches: [main]
+    paths: ["docs/wiki/**", ".github/workflows/wiki.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: wiki
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Publish docs/wiki to the wiki
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+        run: |
+          if ! git clone --quiet "https://x-access-token:${TOKEN}@github.com/${REPO}.wiki.git" wiki; then
+            echo "::error::The wiki doesn't exist yet. Open the Wiki tab, click 'Create the first page', save it, then re-run this workflow."
+            exit 1
+          fi
+          # The repo is the source of truth: pages removed from docs/wiki are removed from the wiki.
+          rsync -a --delete --exclude .git docs/wiki/ wiki/
+          cd wiki
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          if git diff --cached --quiet; then
+            echo "Wiki is already up to date."
+            exit 0
+          fi
+          git commit --quiet -m "Update wiki from ${GITHUB_SHA::7}"
+          git push --quiet
+          echo "Wiki updated: https://github.com/${REPO}/wiki"

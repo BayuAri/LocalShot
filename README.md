@@ -50,6 +50,8 @@ LocalShot started as my own daily tool. The goal is a **one-stop toolkit for QA 
 
 ## Contents
 
+📖 **Full user guide: [LocalShot Wiki](../../wiki)** (installation, every feature, shortcuts, QA workflows, troubleshooting).
+
 - [How I use it in QA work](#how-i-use-it-in-qa-work)
 - [Download and install](#download-and-install)
 - [Screenshots](#screenshots)
@@ -248,9 +250,11 @@ The original video is never changed.
 macos/      Native Swift app (AppKit, ScreenCaptureKit, AVFoundation) → LocalShot.dmg
 desktop/    Tauri 2 app for Windows and Linux (Rust + HTML/JS) → setup.exe, AppImage, .deb
 python/     The first prototype (Python/Tkinter), kept for reference
+docs/wiki/  The wiki pages (published to the Wiki tab automatically)
 .github/workflows/
   macos.yml     builds the .dmg when macos/ changes
   desktop.yml   builds Windows and Linux when desktop/ changes
+  wiki.yml      copies docs/wiki/ to the GitHub wiki when it changes
 ```
 
 - **macOS** (`macos/`): `Sources/LocalShot.swift` covers screenshots, annotations and the menu bar. `Recorder.swift` does screen recording, `Editor.swift` the video editor, `LongShot.swift` long screenshots and the image editor, and `build.sh` builds a universal `.app` and the `.dmg`.
