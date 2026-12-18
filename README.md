@@ -17,6 +17,7 @@ So I built **LocalShot**: one tool for all the evidence a tester needs, which ke
 | Annotate and crop existing images (PNG, JPG, WebP…), normal or long | ✅ | ✅ | ✅ |
 | Screen recording to MP4 (pause, sound, clicks, keystrokes) | ✅ | ✅ | ✅ X11 |
 | Video editor (trim, timed annotations, blur, spotlight) | ✅ | ✅ | ✅ |
+| Rename or move a recording from the editor (QuickTime-style title) | ✅ | — | — |
 
 ---
 
@@ -190,7 +191,7 @@ While recording:
 
 | | Saved to | Then |
 |---|---|---|
-| macOS | `~/Pictures/LocalShot` | Copied to the clipboard (⌘V pastes the file into Finder, Slack or Mail) and opened in the **video editor**. A take you don't want: **Discard** in the editor moves it to the Trash |
+| macOS | `~/Pictures/LocalShot` | Copied to the clipboard (⌘V pastes the file into Finder, Slack or Mail) and opened in the **video editor**. Give it a proper name by clicking the title (or ⌘R). A take you don't want: **Discard** in the editor moves it to the Trash |
 | Windows | `Videos\LocalShot` | Opened in the **video editor** (or shown in File Explorer). **Discard** in the editor moves an unwanted take to the Recycle Bin |
 | Linux | `~/Videos/LocalShot` | Opened in the **video editor** (or shown in the file manager). **Discard** moves it to the Trash |
 
@@ -279,7 +280,7 @@ Pushing to `main` builds whichever app changed. Pushing a tag such as `v1.0.0` b
 ```bash
 cd macos && ./build.sh          # → macos/build/LocalShot.dmg
 ```
-`build.sh` signs with your **Apple Development** certificate when one is installed, so Screen Recording permission survives rebuilds. To get one for free: Xcode → Settings → Accounts → add your Apple ID → Manage Certificates → **+** → Apple Development.
+`build.sh` signs with your **Apple Development** certificate when one is installed, so Screen Recording permission survives rebuilds. Revoked or expired certificates are skipped automatically; set `SIGN_IDENTITY` to pick one yourself (`SIGN_IDENTITY=- ./build.sh` forces ad-hoc signing). To get one for free: Xcode → Settings → Accounts → add your Apple ID → Manage Certificates → **+** → Apple Development.
 
 **Windows / Linux** (needs Rust, Node 18+; on Linux also the WebKitGTK and AppIndicator libraries listed in `.github/workflows/desktop.yml`):
 ```bash
