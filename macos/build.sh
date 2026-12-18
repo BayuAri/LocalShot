@@ -32,14 +32,22 @@ iconutil -c icns "$ICONSET" -o "$APP/Contents/Resources/AppIcon.icns"
 
 # Sign with a stable certificate when one exists, so macOS keeps the Screen
 # Recording permission across rebuilds. Ad-hoc signatures change every build.
+# `find-identity -v` still lists revoked/expired certificates, marked with a
+# trailing "(CSSMERR_...)", so drop those. Sign by SHA-1 hash, because a valid
+# and a revoked certificate can share the same name.
 IDENTITY="${SIGN_IDENTITY:-}"
+IDENTITY_NAME="$IDENTITY"
 if [[ -z "$IDENTITY" ]]; then
-  IDENTITY=$(security find-identity -v -p codesigning 2>/dev/null \
+  LINE=$(security find-identity -v -p codesigning 2>/dev/null \
     | grep -E '"(Apple Development|Developer ID Application|LocalShot Signing)' \
-    | head -1 | sed -E 's/.*"(.*)"/\1/' || true)
+    | grep -v 'CSSMERR_' | head -1 || true)
+  if [[ -n "$LINE" ]]; then
+    IDENTITY=$(awk '{print $2}' <<<"$LINE")
+    IDENTITY_NAME=$(sed -E 's/^[^"]*"([^"]*)".*/\1/' <<<"$LINE")
+  fi
 fi
 if [[ -n "$IDENTITY" ]]; then
-  echo "==> Signing with: $IDENTITY"
+  echo "==> Signing with: $IDENTITY_NAME"
   codesign --force --deep --options runtime --entitlements Resources/LocalShot.entitlements --sign "$IDENTITY" "$APP"
 else
   echo "==> Signing (ad-hoc) - Screen Recording must be re-allowed after each rebuild"

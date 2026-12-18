@@ -17,6 +17,7 @@ So I built **LocalShot**: one tool for all the evidence a tester needs, which ke
 | Annotate and crop existing images (PNG, JPG, WebP…), normal or long | ✅ | ✅ | ✅ |
 | Screen recording to MP4 (pause, sound, clicks, keystrokes) | ✅ | ✅ | ✅ X11 |
 | Video editor (trim, timed annotations, blur, spotlight) | ✅ | ✅ | ✅ |
+| Rename or move a recording from the editor (QuickTime-style title) | ✅ | — | — |
 
 ---
 
@@ -190,7 +191,7 @@ While recording:
 
 | | Saved to | Then |
 |---|---|---|
-| macOS | `~/Pictures/LocalShot` | Copied to the clipboard (⌘V pastes the file into Finder, Slack or Mail) and opened in the **video editor**. A take you don't want: **Discard** in the editor moves it to the Trash |
+| macOS | `~/Pictures/LocalShot` | Copied to the clipboard (⌘V pastes the file into Finder, Slack or Mail) and opened in the **video editor**. Give it a proper name by clicking the title (or ⌘R). A take you don't want: **Discard** in the editor moves it to the Trash |
 | Windows | `Videos\LocalShot` | Opened in the **video editor** (or shown in File Explorer). **Discard** in the editor moves an unwanted take to the Recycle Bin |
 | Linux | `~/Videos/LocalShot` | Opened in the **video editor** (or shown in the file manager). **Discard** moves it to the Trash |
 
@@ -213,6 +214,7 @@ The editor opens when you stop a recording; switch this off with **Open Editor A
 | Fade in/out | Checkbox for the selected annotation and new ones (on by default) | Same |
 | Edit | Click to select, drag to move, **double-click text** to change it, drag **corner handles** to resize, **round end handles** to re-aim arrows. Scroll to change thickness or text size (**⌥ + scroll** scales). Colours recolour it. **Delete** removes it | Same, with **Alt + scroll** to scale |
 | Undo | **⌘Z** | **Ctrl+Z** |
+| Rename | Click the **file name in the title bar** (like QuickTime Player), **Rename…** or **⌘R**. Edit **Name** and pick a folder in **Where** (or **Other…**), then press Return or click outside; Esc cancels. The file is renamed (and moved) on disk; the playhead and annotations stay | Not yet |
 | Export | **Export MP4** (⌘E): saves *name (edited).mp4* next to the original and copies it to the clipboard | **Export MP4** (Ctrl+E): saves *name (edited).mp4* next to the original and shows it in the file manager |
 
 The original video is never changed.
@@ -278,7 +280,7 @@ Pushing to `main` builds whichever app changed. Pushing a tag such as `v1.0.0` b
 ```bash
 cd macos && ./build.sh          # → macos/build/LocalShot.dmg
 ```
-`build.sh` signs with your **Apple Development** certificate when one is installed, so Screen Recording permission survives rebuilds. To get one for free: Xcode → Settings → Accounts → add your Apple ID → Manage Certificates → **+** → Apple Development.
+`build.sh` signs with your **Apple Development** certificate when one is installed, so Screen Recording permission survives rebuilds. Revoked or expired certificates are skipped automatically; set `SIGN_IDENTITY` to pick one yourself (`SIGN_IDENTITY=- ./build.sh` forces ad-hoc signing). To get one for free: Xcode → Settings → Accounts → add your Apple ID → Manage Certificates → **+** → Apple Development.
 
 **Windows / Linux** (needs Rust, Node 18+; on Linux also the WebKitGTK and AppIndicator libraries listed in `.github/workflows/desktop.yml`):
 ```bash

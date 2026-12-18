@@ -144,8 +144,8 @@ extension Settings {
 
 @MainActor
 final class VideoEditor: NSObject, NSWindowDelegate {
-    let sourceURL: URL
-    private let asset: AVURLAsset
+    private(set) var sourceURL: URL
+    private var asset: AVURLAsset
     let player: AVPlayer
     private(set) var videoSize = CGSize(width: 1920, height: 1080)
     private(set) var duration: Double = 1
@@ -178,6 +178,9 @@ final class VideoEditor: NSObject, NSWindowDelegate {
     private var timeLabel: NSTextField!
     private var fadeCheckbox: NSButton!
     private var exportButton: NSButton!
+    private var renameButton: NSButton!
+    private var titleButton: TitleNameButton!
+    private var renamePopover: NSPopover?
     private var spinner: NSProgressIndicator!
     private var toolButtons: [NSButton] = []
     private var swatches: [NSButton] = []
@@ -231,6 +234,7 @@ final class VideoEditor: NSObject, NSWindowDelegate {
                          styleMask: [.titled, .closable, .resizable, .miniaturizable],
                          backing: .buffered, defer: false)
         w.title = "Edit — \(sourceURL.lastPathComponent)"
+        w.titleVisibility = .hidden   // replaced by the clickable name below
         w.minSize = NSSize(width: 860, height: 600)
         w.isReleasedWhenClosed = false
         w.delegate = self
@@ -279,6 +283,13 @@ final class VideoEditor: NSObject, NSWindowDelegate {
         spinner.controlSize = .small
         spinner.isDisplayedWhenStopped = false
         toolbarViews.append(spinner)
+        renameButton = NSButton(title: "Rename…", target: self, action: #selector(renameTapped))
+        renameButton.image = NSImage(systemSymbolName: "pencil", accessibilityDescription: "Rename")
+        renameButton.imagePosition = .imageLeading
+        renameButton.keyEquivalent = "r"
+        renameButton.keyEquivalentModifierMask = [.command]
+        renameButton.toolTip = "Rename the recording file (⌘R)"
+        toolbarViews.append(renameButton)
         if fresh {
             let discard = NSButton(title: "Discard", target: self, action: #selector(discardTapped))
             discard.contentTintColor = .systemRed
@@ -365,6 +376,7 @@ final class VideoEditor: NSObject, NSWindowDelegate {
             stack.bottomAnchor.constraint(equalTo: root.bottomAnchor),
         ])
         w.contentView = root
+        installTitleButton()
         refreshToolbar()
         syncFadeCheckbox()
     }
@@ -528,6 +540,98 @@ final class VideoEditor: NSObject, NSWindowDelegate {
         return (start, min(trimEnd, start + 3))
     }
 
+    // MARK: Rename
+
+    /// A clickable file name centred in the title bar, like QuickTime Player.
+    private func installTitleButton() {
+        guard let titlebar = window.standardWindowButton(.closeButton)?.superview else {
+            window.titleVisibility = .visible
+            return
+        }
+        let b = TitleNameButton(target: self, action: #selector(titleTapped))
+        b.name = sourceURL.lastPathComponent
+        b.translatesAutoresizingMaskIntoConstraints = false
+        titlebar.addSubview(b)
+        NSLayoutConstraint.activate([
+            b.centerXAnchor.constraint(equalTo: titlebar.centerXAnchor),
+            b.centerYAnchor.constraint(equalTo: titlebar.centerYAnchor),
+            b.widthAnchor.constraint(lessThanOrEqualTo: titlebar.widthAnchor, constant: -160),
+        ])
+        titleButton = b
+    }
+
+    @objc private func titleTapped() {
+        if let p = renamePopover, p.isShown { p.performClose(nil); return }
+        canvas.commitText()
+        pause()
+        let vc = RenamePopoverController(name: sourceURL.deletingPathExtension().lastPathComponent,
+                                         folder: sourceURL.deletingLastPathComponent())
+        vc.onCommit = { [weak self] name, folder in self?.rename(to: name, in: folder) }
+        let p = NSPopover()
+        p.behavior = .transient
+        p.contentViewController = vc
+        p.delegate = vc
+        renamePopover = p
+        p.show(relativeTo: titleButton.bounds, of: titleButton, preferredEdge: .maxY)
+    }
+
+    /// Rename… button and ⌘R open the same title-bar popover as clicking the name.
+    @objc private func renameTapped() {
+        if let p = renamePopover, p.isShown { return }
+        titleTapped()
+    }
+
+    /// Renames and/or moves the video to `folder` (nil = keep its current folder).
+    private func rename(to rawName: String, in folder: URL? = nil) {
+        var name = rawName.trimmingCharacters(in: .whitespacesAndNewlines)
+        let ext = sourceURL.pathExtension
+        if !ext.isEmpty, name.lowercased().hasSuffix("." + ext.lowercased()) {
+            name = String(name.dropLast(ext.count + 1)).trimmingCharacters(in: .whitespaces)
+        }
+        let oldURL = sourceURL
+        let oldFolder = oldURL.deletingLastPathComponent().standardizedFileURL
+        let targetFolder = (folder ?? oldFolder).standardizedFileURL
+        let moving = targetFolder.path != oldFolder.path
+        if name.isEmpty { name = oldURL.deletingPathExtension().lastPathComponent }
+        guard name != oldURL.deletingPathExtension().lastPathComponent || moving else { return }
+        guard !name.contains("/"), !name.contains(":"), !name.hasPrefix(".") else {
+            presentError("Couldn't rename the file", "The name can't contain “/” or “:” or start with a dot.")
+            return
+        }
+
+        var newURL = targetFolder.appendingPathComponent(name)
+        if !ext.isEmpty { newURL.appendPathExtension(ext) }
+        // Allow changing only the letter case on case-insensitive volumes.
+        let caseOnly = newURL.path.lowercased() == oldURL.path.lowercased()
+        if !caseOnly, FileManager.default.fileExists(atPath: newURL.path) {
+            presentError("Couldn't rename the file",
+                         "“\(newURL.lastPathComponent)” already exists in “\(FileManager.default.displayName(atPath: targetFolder.path))”.")
+            return
+        }
+        do {
+            try FileManager.default.moveItem(at: oldURL, to: newURL)
+        } catch {
+            presentError("Couldn't rename the file", error.localizedDescription)
+            return
+        }
+
+        // Re-open the video at its new location, keeping the playhead.
+        sourceURL = newURL
+        asset = AVURLAsset(url: newURL)
+        player.replaceCurrentItem(with: AVPlayerItem(asset: asset))
+        seek(currentTime)
+        window.title = "Edit — \(newURL.lastPathComponent)"
+        titleButton?.name = newURL.lastPathComponent
+
+        // The recorder put the file on the clipboard; point it at the new name.
+        let pb = NSPasteboard.general
+        if let urls = pb.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL],
+           urls.count == 1, urls[0].standardizedFileURL == oldURL.standardizedFileURL {
+            pb.clearContents()
+            pb.writeObjects([newURL as NSURL])
+        }
+    }
+
     // MARK: Export
 
     @objc private func exportTapped() {
@@ -666,6 +770,204 @@ final class VideoEditor: NSObject, NSWindowDelegate {
         if let timeObserver { player.removeTimeObserver(timeObserver) }
         timeObserver = nil
         onClose?(self)
+    }
+}
+
+// MARK: - Title bar rename (QuickTime style)
+
+/// The file name in the title bar. Shows a chevron on hover; clicking opens the rename popover.
+final class TitleNameButton: NSButton {
+    var name = "" { didSet { updateTitle() } }
+    private var hovering = false { didSet { updateTitle() } }
+
+    convenience init(target: AnyObject, action: Selector) {
+        self.init(frame: .zero)
+        self.target = target
+        self.action = action
+        isBordered = false
+        bezelStyle = .recessed
+        showsBorderOnlyWhileMouseInside = true
+        imagePosition = .imageTrailing
+        lineBreakMode = .byTruncatingMiddle
+        toolTip = "Click to rename"
+        setContentCompressionResistancePriority(.init(1), for: .horizontal)
+    }
+
+    private func updateTitle() {
+        attributedTitle = NSAttributedString(string: name, attributes: [
+            .font: NSFont.titleBarFont(ofSize: NSFont.systemFontSize),
+            .foregroundColor: NSColor.labelColor,
+        ])
+        let cfg = NSImage.SymbolConfiguration(pointSize: 9, weight: .semibold)
+        image = hovering
+            ? NSImage(systemSymbolName: "chevron.down", accessibilityDescription: "Rename")?.withSymbolConfiguration(cfg)
+            : nil
+        invalidateIntrinsicContentSize()
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        trackingAreas.forEach(removeTrackingArea)
+        addTrackingArea(NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect],
+                                       owner: self, userInfo: nil))
+    }
+
+    override func mouseEntered(with event: NSEvent) { hovering = true }
+    override func mouseExited(with event: NSEvent) { hovering = false }
+}
+
+/// "Name:" field shown under the title. Return or clicking outside renames; Esc cancels.
+final class RenamePopoverController: NSViewController, NSPopoverDelegate, NSTextFieldDelegate {
+    var onCommit: ((String, URL) -> Void)?
+    private let initialName: String
+    private let folder: URL
+    private var chosenFolder: URL
+    private let wherePopup = NSPopUpButton(frame: .zero, pullsDown: false)
+    private let field = NSTextField()
+    private var cancelled = false
+
+    init(name: String, folder: URL) {
+        initialName = name
+        self.folder = folder
+        chosenFolder = folder
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func loadView() {
+        let nameLabel = NSTextField(labelWithString: "Name:")
+        nameLabel.alignment = .right
+        field.stringValue = initialName
+        field.delegate = self
+        field.lineBreakMode = .byTruncatingTail
+        field.cell?.isScrollable = true
+        field.widthAnchor.constraint(equalToConstant: 240).isActive = true
+
+        let whereLabel = NSTextField(labelWithString: "Where:")
+        whereLabel.alignment = .right
+        wherePopup.target = self
+        wherePopup.action = #selector(whereChanged)
+        wherePopup.widthAnchor.constraint(equalToConstant: 240).isActive = true
+        rebuildWhereMenu()
+        let whereValue = wherePopup
+
+        let grid = NSGridView(views: [[nameLabel, field], [whereLabel, whereValue]])
+        grid.rowSpacing = 8
+        grid.columnSpacing = 8
+        grid.column(at: 0).xPlacement = .trailing
+        grid.rowAlignment = .firstBaseline
+        grid.translatesAutoresizingMaskIntoConstraints = false
+
+        let v = NSView()
+        v.addSubview(grid)
+        NSLayoutConstraint.activate([
+            grid.leadingAnchor.constraint(equalTo: v.leadingAnchor, constant: 14),
+            grid.trailingAnchor.constraint(equalTo: v.trailingAnchor, constant: -14),
+            grid.topAnchor.constraint(equalTo: v.topAnchor, constant: 14),
+            grid.bottomAnchor.constraint(equalTo: v.bottomAnchor, constant: -14),
+        ])
+        view = v
+    }
+
+    override func viewDidAppear() {
+        super.viewDidAppear()
+        view.window?.makeFirstResponder(field)
+        field.selectText(nil)
+    }
+
+    func control(_ control: NSControl, textView: NSTextView, doCommandBy sel: Selector) -> Bool {
+        if sel == #selector(NSResponder.insertNewline(_:)) {
+            popover?.performClose(nil)
+            return true
+        }
+        if sel == #selector(NSResponder.cancelOperation(_:)) {
+            cancelled = true
+            popover?.performClose(nil)
+            return true
+        }
+        return false
+    }
+
+    weak var popover: NSPopover?
+
+    func popoverWillShow(_ notification: Notification) {
+        popover = notification.object as? NSPopover
+    }
+
+    // MARK: Where
+
+    private static let otherTag = -1
+
+    /// Chosen folder first, then common places (like QuickTime's "Where" menu), then "Other…".
+    private func rebuildWhereMenu() {
+        let fm = FileManager.default
+        func dir(_ d: FileManager.SearchPathDirectory) -> URL? { fm.urls(for: d, in: .userDomainMask).first }
+        var places: [URL] = [chosenFolder]
+        if chosenFolder.standardizedFileURL != folder.standardizedFileURL { places.append(folder) }
+        let common = [dir(.desktopDirectory), dir(.documentDirectory), dir(.moviesDirectory),
+                      dir(.downloadsDirectory), Settings.saveDirectory].compactMap { $0 }
+        var seen = Set(places.map { $0.standardizedFileURL.path })
+        var extra: [URL] = []
+        for u in common where seen.insert(u.standardizedFileURL.path).inserted { extra.append(u) }
+
+        let menu = NSMenu()
+        func add(_ u: URL) {
+            let item = NSMenuItem(title: fm.displayName(atPath: u.path), action: nil, keyEquivalent: "")
+            let icon = NSWorkspace.shared.icon(forFile: u.path)
+            icon.size = NSSize(width: 16, height: 16)
+            item.image = icon
+            item.representedObject = u
+            item.toolTip = u.path
+            menu.addItem(item)
+        }
+        places.forEach(add)
+        if !extra.isEmpty {
+            menu.addItem(.separator())
+            extra.forEach(add)
+        }
+        menu.addItem(.separator())
+        let other = NSMenuItem(title: "Other…", action: nil, keyEquivalent: "")
+        other.tag = Self.otherTag
+        menu.addItem(other)
+        wherePopup.menu = menu
+        wherePopup.selectItem(at: 0)
+        wherePopup.toolTip = chosenFolder.path
+    }
+
+    @objc private func whereChanged() {
+        guard let item = wherePopup.selectedItem else { return }
+        if item.tag == Self.otherTag {
+            chooseOtherFolder()
+        } else if let u = item.representedObject as? URL {
+            chosenFolder = u
+            rebuildWhereMenu()
+        }
+        view.window?.makeFirstResponder(field)
+    }
+
+    private func chooseOtherFolder() {
+        // Keep the popover open while the panel has focus.
+        let behavior = popover?.behavior ?? .transient
+        popover?.behavior = .applicationDefined
+        defer { popover?.behavior = behavior }
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.canCreateDirectories = true
+        panel.allowsMultipleSelection = false
+        panel.directoryURL = chosenFolder
+        panel.prompt = "Choose"
+        if panel.runModal() == .OK, let u = panel.url { chosenFolder = u }
+        rebuildWhereMenu()
+    }
+
+    func popoverDidClose(_ notification: Notification) {
+        guard !cancelled else { return }
+        let name = field.stringValue
+        if name != initialName || chosenFolder.standardizedFileURL != folder.standardizedFileURL {
+            onCommit?(name, chosenFolder)
+        }
     }
 }
 
