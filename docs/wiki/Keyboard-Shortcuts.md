@@ -61,4 +61,5 @@ While a long screenshot is running, any LocalShot hotkey finishes it.
 | Scale annotation | **⌥ + scroll** | **Alt + scroll** |
 | Delete selected | **Delete** | Same |
 | Undo | **⌘Z** | **Ctrl+Z** |
+| Rename the video | **⌘R** | — |
 | Export MP4 | **⌘E** | **Ctrl+E** |

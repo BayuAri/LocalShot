@@ -47,6 +47,15 @@ Each annotation shows for **3 seconds from the playhead**. Under the strip, ever
 | Delete | **Delete** | Same |
 | Undo | **⌘Z** | **Ctrl+Z** |
 
+## Rename
+
+| | macOS | Windows & Linux |
+|---|---|---|
+| Open | Click the **file name in the title bar** (like QuickTime Player), **Rename…** in the toolbar, or **⌘R** | Not yet |
+| Name | Type the new name; the extension is kept | |
+| Where | Pick the current folder, Desktop, Documents, Movies, Downloads, the LocalShot folder or **Other…** to move the file | |
+| Save / cancel | **Return** or click outside saves; **Esc** cancels. The playhead, trim and annotations stay, and the clipboard follows the new name | |
+
 ## Export
 
 | | macOS | Windows & Linux |

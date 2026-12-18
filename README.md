@@ -213,6 +213,7 @@ The editor opens when you stop a recording; switch this off with **Open Editor A
 | Fade in/out | Checkbox for the selected annotation and new ones (on by default) | Same |
 | Edit | Click to select, drag to move, **double-click text** to change it, drag **corner handles** to resize, **round end handles** to re-aim arrows. Scroll to change thickness or text size (**⌥ + scroll** scales). Colours recolour it. **Delete** removes it | Same, with **Alt + scroll** to scale |
 | Undo | **⌘Z** | **Ctrl+Z** |
+| Rename | Click the **file name in the title bar** (like QuickTime Player), **Rename…** or **⌘R**. Edit **Name** and pick a folder in **Where** (or **Other…**), then press Return or click outside; Esc cancels. The file is renamed (and moved) on disk; the playhead and annotations stay | Not yet |
 | Export | **Export MP4** (⌘E): saves *name (edited).mp4* next to the original and copies it to the clipboard | **Export MP4** (Ctrl+E): saves *name (edited).mp4* next to the original and shows it in the file manager |
 
 The original video is never changed.
