@@ -18,7 +18,8 @@ let recordHotkeyOptions: [HotkeyOption] = [
     HotkeyOption(title: "⌥⌘R", keyCode: kVK_ANSI_R, modifiers: optionKey | cmdKey),
 ]
 
-/// Pauses / resumes a running recording.
+/// Pauses / resumes a running recording. Only registered while one is running,
+/// so other apps get the keystroke the rest of the time.
 let pauseHotkey = HotkeyOption(title: "⌥⇧⌘P", keyCode: kVK_ANSI_P, modifiers: optionKey | shiftKey | cmdKey)
 
 /// Recording the microphone through ScreenCaptureKit needs macOS 15.
@@ -959,9 +960,13 @@ final class RecordingController: NSObject {
     var showAlert: (String, String) -> Void = { _, _ in }
     var showPermissionAlert: () -> Void = {}
     var onHotkeyChange: (HotkeyOption) -> Void = { _ in }
+    /// Called with true when a recording goes live and false when it stops.
+    var onRecordingChange: (Bool) -> Void = { _ in }
     var openEditor: (URL) -> Void = { _ in }
 
-    private(set) var isRecording = false
+    private(set) var isRecording = false {
+        didSet { if isRecording != oldValue { onRecordingChange(isRecording) } }
+    }
     private(set) var isPaused = false
     private var pausedTotal: TimeInterval = 0
     private var pauseBegan: Date?
