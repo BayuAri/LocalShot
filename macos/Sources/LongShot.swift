@@ -218,6 +218,9 @@ final class LongShotController: NSObject {
     private var bar: NSPanel?
     private var sizeLabel: NSTextField?
     private var stateLabel: NSTextField?
+    private static let yourTurn = "Your turn: scroll, then Done"
+    /// Height limit of a long screenshot, in pixels.
+    private static let maxPixelHeight = 30_000
 
     /// Menu and hotkey: choose an area first.
     func begin() {
@@ -268,7 +271,7 @@ final class LongShotController: NSObject {
     private func takeOver() {
         guard !manual else { return }
         manual = true
-        stateLabel?.stringValue = "Your turn: scroll, then Done"
+        stateLabel?.stringValue = Self.yourTurn
     }
 
     private func watchInput() {
@@ -321,7 +324,29 @@ final class LongShotController: NSObject {
         b.level = NSWindow.Level(rawValue: NSWindow.Level.screenSaver.rawValue + 1)
         border = b
 
-        let size = NSSize(width: 440, height: 44)
+        let sizeText = NSTextField(labelWithString: "0 px")
+        sizeText.font = .monospacedDigitSystemFont(ofSize: 13, weight: .semibold)
+        sizeText.textColor = .white
+        let stateTexts = manual ? ["Scroll, then Done"] : ["Auto-scrolling · move the mouse to take over", Self.yourTurn]
+        let state = NSTextField(labelWithString: stateTexts[0])
+        state.font = .systemFont(ofSize: 11)
+        state.textColor = NSColor(white: 1, alpha: 0.65)
+        state.lineBreakMode = .byTruncatingTail
+        let cancelButton = NSButton(title: "Cancel", target: self, action: #selector(cancelTapped))
+        cancelButton.bezelStyle = .rounded
+        let doneButton = NSButton(title: "Done", target: self, action: #selector(doneTapped))
+        doneButton.bezelStyle = .rounded
+        doneButton.keyEquivalent = "\r"
+        let stack = NSStackView(views: [sizeText, state, cancelButton, doneButton])
+        stack.orientation = .horizontal
+        stack.spacing = 8
+        stack.edgeInsets = NSEdgeInsets(top: 0, left: 14, bottom: 0, right: 8)
+        // Room for the longest texts from the start, so the growing height never pushes
+        // the buttons out of the bar.
+        reserveWidth(of: sizeText, for: ["\(Self.maxPixelHeight.formatted()) px"])
+        reserveWidth(of: state, for: stateTexts)
+
+        let size = NSSize(width: ceil(stack.fittingSize.width), height: 44)
         var origin = CGPoint(x: area.midX - size.width / 2, y: area.minY - size.height - 14)
         if origin.y < screen.visibleFrame.minY { origin.y = area.maxY + 14 }
         if origin.y + size.height > screen.visibleFrame.maxY { origin.y = area.minY + 20 }
@@ -346,31 +371,30 @@ final class LongShotController: NSObject {
         fx.layer?.cornerRadius = 11
         fx.layer?.masksToBounds = true
 
-        let sizeText = NSTextField(labelWithString: "0 px")
-        sizeText.font = .monospacedDigitSystemFont(ofSize: 13, weight: .semibold)
-        sizeText.textColor = .white
-        let state = NSTextField(labelWithString: manual ? "Scroll, then Done" : "Auto-scrolling · move the mouse to take over")
-        state.font = .systemFont(ofSize: 11)
-        state.textColor = NSColor(white: 1, alpha: 0.65)
-        state.lineBreakMode = .byTruncatingTail
-        state.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        let cancelButton = NSButton(title: "Cancel", target: self, action: #selector(cancelTapped))
-        cancelButton.bezelStyle = .rounded
-        let doneButton = NSButton(title: "Done", target: self, action: #selector(doneTapped))
-        doneButton.bezelStyle = .rounded
-        doneButton.keyEquivalent = "\r"
-        let stack = NSStackView(views: [sizeText, state, cancelButton, doneButton])
-        stack.orientation = .horizontal
-        stack.spacing = 8
-        stack.edgeInsets = NSEdgeInsets(top: 0, left: 14, bottom: 0, right: 8)
-        stack.frame = fx.bounds
-        stack.autoresizingMask = [.width, .height]
+        stack.translatesAutoresizingMaskIntoConstraints = false
         fx.addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.leadingAnchor.constraint(equalTo: fx.leadingAnchor),
+            stack.trailingAnchor.constraint(equalTo: fx.trailingAnchor),
+            stack.topAnchor.constraint(equalTo: fx.topAnchor),
+            stack.bottomAnchor.constraint(equalTo: fx.bottomAnchor),
+        ])
         panel.contentView = fx
         panel.orderFrontRegardless()
         bar = panel
         sizeLabel = sizeText
         stateLabel = state
+    }
+
+    /// Fixes a label's width to its longest text.
+    private func reserveWidth(of label: NSTextField, for texts: [String]) {
+        let shown = label.stringValue
+        let width = texts.map { text -> CGFloat in
+            label.stringValue = text
+            return ceil(label.intrinsicContentSize.width)
+        }.max() ?? 0
+        label.stringValue = shown
+        label.widthAnchor.constraint(equalToConstant: width).isActive = true
     }
 
     @objc private func doneTapped() { finish() }
@@ -447,8 +471,8 @@ final class LongShotController: NSObject {
         }
 
         let first = try await settled()
-        let stitcher = Stitcher(first: first, maxHeight: min(max(120_000_000 / max(first.w, 1), 2_000), 30_000))
-        sizeLabel?.stringValue = "\(stitcher.height) px"
+        let stitcher = Stitcher(first: first, maxHeight: min(max(120_000_000 / max(first.w, 1), 2_000), Self.maxPixelHeight))
+        sizeLabel?.stringValue = "\(stitcher.height.formatted()) px"
         watchInput()
 
         // Put the mouse in the middle of the area so scrolling goes to what's under it.
