@@ -176,7 +176,7 @@ Drawing and moving work like Miro or Figma:
 | Start | **⌥⇧⌘2** (changeable), or menu bar → Record Screen | **Ctrl+Shift+Alt+2**, or tray → Record Screen |
 | Choose what to record | Drag an area, then adjust it with the handles or drag inside it to move it. Press **Record** or **Return**. **Click without dragging** = full screen. **The last area is remembered**: next time it's already selected on the same screen, so **Return** records it again | Same (**Enter** to start) |
 | Sound | Speaker and microphone buttons on the bar | Same |
-| Pause / resume | **⏸ / ▶** on the floating control bar under the area, **⏸** next to the menu-bar timer, or **⌥⇧⌘P** | **⏸ / ▶** on the floating control bar, tray → Pause, or **Ctrl+Shift+Alt+P** |
+| Pause / resume | **⏸ / ▶** on the floating control bar under the area, **⏸** next to the menu-bar timer, or **⌥⇧⌘P** (only active while recording) | **⏸ / ▶** on the floating control bar, tray → Pause, or **Ctrl+Shift+Alt+P** |
 | Stop | **■** on the control bar, the red **■ 0:12** timer in the menu bar, the start hotkey again, or the Dock icon | **■** on the control bar, tray → Stop Recording, or **Ctrl+Shift+Alt+2** again |
 
 While recording:

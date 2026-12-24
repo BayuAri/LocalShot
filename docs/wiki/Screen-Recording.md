@@ -7,7 +7,7 @@ Record the steps to reproduce a bug as an MP4, with clicks and shortcuts visible
 | | macOS | Windows & Linux |
 |---|---|---|
 | Start | **⌥⇧⌘2** (changeable), or menu bar → **Record Screen** | **Ctrl+Shift+Alt+2**, or tray → **Record Screen** |
-| Pause / resume | **⏸ / ▶** on the control bar, **⏸** next to the menu-bar timer, or **⌥⇧⌘P** | **⏸ / ▶** on the control bar, tray → Pause, or **Ctrl+Shift+Alt+P** |
+| Pause / resume | **⏸ / ▶** on the control bar, **⏸** next to the menu-bar timer, or **⌥⇧⌘P** (only active while recording) | **⏸ / ▶** on the control bar, tray → Pause, or **Ctrl+Shift+Alt+P** |
 | Stop | **■** on the control bar, the red **■ 0:12** timer in the menu bar, the start hotkey again, or the Dock icon | **■** on the control bar, tray → Stop Recording, or **Ctrl+Shift+Alt+2** again |
 
 ## Choose what to record

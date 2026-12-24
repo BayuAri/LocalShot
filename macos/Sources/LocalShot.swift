@@ -259,7 +259,8 @@ func drawAnnotation(_ a: Annotation) {
 
 // MARK: - Global hotkey (Carbon — needs no Accessibility permission)
 
-/// Global hotkeys. id 1 = screenshot, id 2 = screen recording.
+/// Global hotkeys. id 1 = screenshot, id 2 = screen recording,
+/// id 3 = pause / resume (registered only while a recording is running), id 4 = long screenshot.
 final class HotKey {
     private var refs: [UInt32: EventHotKeyRef] = [:]
 
@@ -278,9 +279,13 @@ final class HotKey {
         }, 1, &spec, nil, nil)
     }
 
+    /// Gives the shortcut back to other apps.
+    func unregister(id: UInt32) {
+        if let old = refs.removeValue(forKey: id) { UnregisterEventHotKey(old) }
+    }
+
     func register(id: UInt32, _ option: HotkeyOption) {
-        if let old = refs[id] { UnregisterEventHotKey(old) }
-        refs[id] = nil
+        unregister(id: id)
         var ref: EventHotKeyRef?
         let hotKeyID = EventHotKeyID(signature: OSType(0x4C53_4854), id: id) // 'LSHT'
         RegisterEventHotKey(UInt32(option.keyCode), UInt32(option.modifiers), hotKeyID,
@@ -1610,11 +1615,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         recording.showAlert = { [weak self] title, text in self?.alert(title, text) }
         recording.showPermissionAlert = { [weak self] in self?.showPermissionAlert() }
         recording.onHotkeyChange = { [weak self] opt in self?.hotKey.register(id: 2, opt) }
+        recording.onRecordingChange = { [weak self] live in
+            if live {
+                self?.hotKey.register(id: 3, pauseHotkey)
+            } else {
+                self?.hotKey.unregister(id: 3)
+            }
+        }
         recording.openEditor = { [weak self] url in self?.openEditor(url, fresh: true) }
 
         hotKey.register(id: 1, hotkeyOptions[Settings.hotkeyIndex])
         hotKey.register(id: 2, recordHotkeyOptions[Settings.recordHotkeyIndex])
-        hotKey.register(id: 3, pauseHotkey)
         hotKey.register(id: 4, longHotkey)
 
         longShot.showAlert = { [weak self] title, text in self?.alert(title, text) }

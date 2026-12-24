@@ -7,7 +7,7 @@
 | Take a screenshot | **⇧⌘2** (changeable) | **Ctrl+Shift+2** or **Print Screen** |
 | Long screenshot | **⌥⇧⌘L** | **Ctrl+Shift+Alt+L** |
 | Start / stop recording | **⌥⇧⌘2** (changeable) | **Ctrl+Shift+Alt+2** |
-| Pause / resume recording | **⌥⇧⌘P** | **Ctrl+Shift+Alt+P** |
+| Pause / resume recording | **⌥⇧⌘P** (only active while recording) | **Ctrl+Shift+Alt+P** |
 
 While a long screenshot is running, any LocalShot hotkey finishes it.
 
